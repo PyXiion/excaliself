@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { useCallback } from "react"
 import { toast } from "sonner"
+import { markListChange } from "@/components/list-motion"
 import {
   patchById,
   removeById,
@@ -11,7 +12,6 @@ import { m } from "@/paraglide/messages"
 import {
   type Drawing,
   drawingsQueryOptions,
-  refetchDrawings,
   refetchTrashChanges,
 } from "./queries"
 import {
@@ -96,12 +96,18 @@ export function useToggleStarDrawing() {
   >({
     queryKey: drawingsQueryOptions().queryKey,
     mutationFn: setDrawingStarred,
-    optimisticUpdate: (drawings, { data }) =>
-      patchById(drawings, data.id, { starred: data.starred }),
-    onRollback: ({ data }) =>
+    optimisticUpdate: (drawings, { data }) => {
+      markListChange([data.id])
+      return patchById(drawings, data.id, { starred: data.starred })
+    },
+    rollback: (drawings, { data }) =>
+      patchById(drawings, data.id, { starred: !data.starred }),
+    onRollback: ({ data }) => {
+      markListChange([data.id])
       toast.error(
         data.starred ? m.drawings_star_failed() : m.drawings_unstar_failed(),
-      ),
+      )
+    },
   })
 }
 
@@ -116,17 +122,22 @@ export function useTrashDrawing() {
   const queryClient = useQueryClient()
   // Key literal, not trashQueryOptions(): importing the trash feature here
   // would drag its server module into every consumer of these mutations.
-  const invalidateTrash = useCallback(
-    () => queryClient.invalidateQueries({ queryKey: ["trash"] }),
-    [queryClient],
-  )
+  const refetchTrash = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["trash"] })
+    void refetchTrashChanges(queryClient)
+  }, [queryClient])
 
-  const { mutate: restore } = useMutation({
-    mutationFn: restoreDrawing,
-    onError: () => toast.error(m.drawings_restore_failed()),
-    onSettled: () => {
-      void refetchDrawings(queryClient)
-      invalidateTrash()
+  const { mutateAsync: restore } = useOptimisticListMutation<Drawing, Drawing>({
+    queryKey: drawingsQueryOptions().queryKey,
+    mutationFn: ({ id }) => restoreDrawing({ data: id }),
+    optimisticUpdate: (drawings, drawing) => {
+      markListChange([drawing.id])
+      return insertByRecency(drawings, drawing)
+    },
+    rollback: (drawings, { id }) => removeById(drawings, id),
+    onRollback: ({ id }) => {
+      markListChange([id])
+      toast.error(m.drawings_restore_failed())
     },
   })
 
@@ -136,19 +147,19 @@ export function useTrashDrawing() {
   >({
     queryKey: drawingsQueryOptions().queryKey,
     mutationFn: trashDrawing,
-    optimisticUpdate: (drawings, { data: id }) => removeById(drawings, id),
+    optimisticUpdate: (drawings, { data: id }) => {
+      markListChange([id])
+      return removeById(drawings, id)
+    },
+    rollback: (drawings, { data: id }, previous) =>
+      previous.filter((d) => d.id === id).reduce(insertByRecency, drawings),
+    onRollback: ({ data: id }) => markListChange([id]),
   })
 
   return useCallback(
     (drawing: Drawing) => {
       const trashed = trash({ data: drawing.id })
-      trashed.then(
-        () => {
-          invalidateTrash()
-          void refetchTrashChanges(queryClient)
-        },
-        () => {},
-      )
+      trashed.then(refetchTrash, () => {})
       const toastId = toast(m.trash_moved(), {
         action: {
           label: m.trash_undo(),
@@ -156,13 +167,7 @@ export function useTrashDrawing() {
             // Wait out the in-flight trash call so restore can't race it
             // server-side; if trashing failed there is nothing to restore.
             trashed
-              .then(() => {
-                queryClient.setQueryData<Drawing[]>(
-                  drawingsQueryOptions().queryKey,
-                  (list = []) => insertByRecency(list, drawing),
-                )
-                restore({ data: drawing.id })
-              })
+              .then(() => restore(drawing).finally(refetchTrash))
               .catch(() => {})
           },
         },
@@ -172,6 +177,6 @@ export function useTrashDrawing() {
         toast.error(m.trash_move_failed())
       })
     },
-    [queryClient, invalidateTrash, trash, restore],
+    [refetchTrash, trash, restore],
   )
 }
