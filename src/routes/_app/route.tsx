@@ -87,7 +87,7 @@ function AppShellLayout() {
             <CommandPaletteProvider>
               <DrawSidebar user={{ ...user, isAdmin: user.role === "admin" }} />
               {/* The Etched panel look lives in the SidebarInset primitive. */}
-              <SidebarInset className="overflow-clip">
+              <SidebarInset className="min-w-0 overflow-clip">
                 <SidebarReopenButton />
                 <PhoneHeader />
                 <OpenPage />
@@ -104,6 +104,9 @@ function AppShellLayout() {
 /** The open page. When it fails, only it is replaced, not the shell. */
 function OpenPage() {
   const match = useMatches({ select: (matches) => matches.at(-1) })
+  const { isServer } = useRouter()
+  // The boundary works only in the browser.
+  if (isServer && match?.status === "error") return <PageError />
   return (
     <CatchBoundary
       // New after each navigation and reload, which shows the page again. The
