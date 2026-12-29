@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest"
 import { drawings, type Space, shareRedirects, shares } from "@/db/schema"
 import { editableBy } from "@/features/spaces/access"
 import { expectCondition } from "@/features/spaces/expect-condition"
+import { createRoomRegistry } from "../collab/room-session"
 import {
   createShareLink,
   getShareLink,
@@ -43,6 +44,7 @@ const SHARE_ROW = {
 function fakeDb(options: {
   /** Rows the ownership select (from drawings) resolves to. */
   ownedDrawingIds?: string[]
+  onDelete?: () => Promise<void>
   /** The space of those drawings. */
   space?: Space
   /** Rows any share select (from shares, joined) resolves to. */
@@ -127,7 +129,7 @@ function fakeDb(options: {
     delete: (table: unknown) => ({
       where: (where: SQL) => {
         record({ kind: "delete", table, where })
-        return Promise.resolve()
+        return options.onDelete?.() ?? Promise.resolve()
       },
     }),
   }
@@ -232,7 +234,12 @@ test("getShareLink returns null for an unshared drawing", async () => {
 test("stopSharingDrawing deletes the share only after the ownership gate", async () => {
   const { db, calls } = fakeDb({ ownedDrawingIds: ["d1"] })
 
-  await stopSharingDrawing(db, "user-1", "d1")
+  await stopSharingDrawing(
+    db,
+    "user-1",
+    "d1",
+    createRoomRegistry(vi.fn(), vi.fn()),
+  )
 
   expect(calls.map((call) => call.kind)).toEqual(["select", "delete"])
   const del = calls[1] as Extract<Call, { kind: "delete" }>
@@ -240,12 +247,40 @@ test("stopSharingDrawing deletes the share only after the ownership gate", async
   expect(toSql(del.where)).toContain(`"shares"."drawingId" =`)
 })
 
+test("overlapping stops guard the drawing until the last removal settles", async () => {
+  const registry = createRoomRegistry(vi.fn(), vi.fn())
+  let finish!: () => void
+  const paused = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const { db } = fakeDb({
+    ownedDrawingIds: ["d1"],
+    onDelete: vi
+      .fn()
+      .mockReturnValueOnce(paused)
+      .mockRejectedValueOnce(new Error("failed")),
+  })
+  const pending = stopSharingDrawing(db, "user-1", "d1", registry)
+  await expect(
+    stopSharingDrawing(db, "user-1", "d1", registry),
+  ).rejects.toThrow("failed")
+  expect(registry.stoppingLinks.get("d1")).toBe(1)
+  finish()
+  await pending
+  expect(registry.stoppingLinks.size).toBe(0)
+})
+
 test("stopSharingDrawing refuses a non-owner before any delete", async () => {
   const { db, calls } = fakeDb({ ownedDrawingIds: [] })
 
-  await expect(stopSharingDrawing(db, "user-2", "d1")).rejects.toThrow(
-    "Drawing not found",
-  )
+  await expect(
+    stopSharingDrawing(
+      db,
+      "user-2",
+      "d1",
+      createRoomRegistry(vi.fn(), vi.fn()),
+    ),
+  ).rejects.toThrow("Drawing not found")
   expect(calls.map((call) => call.kind)).toEqual(["select"])
 })
 
