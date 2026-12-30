@@ -22,6 +22,7 @@ import { createReconnectBackoff } from "@/lib/socket/backoff"
 import { createHeartbeat, type Heartbeat } from "@/lib/socket/heartbeat"
 import { toCollaborators } from "./collaborators"
 import { createDelivery } from "./delivery"
+import { utf8ByteLength } from "./frame-cap"
 import type {
   ClientMessage,
   Participant,
@@ -44,6 +45,7 @@ import {
   SYNC_FULL_SCENE_INTERVAL_MS,
   splitSceneFrames,
 } from "./scene-sync"
+import { createSendPace } from "./send-pace"
 import { CURSOR_INTERVAL_MS, createDroppableThrottle } from "./throttle"
 import { useFollow } from "./use-follow"
 import { useRoomFiles } from "./use-room-files"
@@ -141,6 +143,10 @@ export function useRoom(options: {
   const sceneInitializedRef = useRef(false)
   const deliveryRef = useRef(createDelivery())
   const nextSeqRef = useRef(0)
+  const paceRef = useRef(createSendPace())
+  /** The scene with edits held by the pace; null for ordinary edits. */
+  const waitingRef = useRef<readonly OrderedExcalidrawElement[] | null>(null)
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** Waiting in `flushScene`. */
   const flushedRef = useRef<(() => void)[]>([])
   const fullSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -241,14 +247,19 @@ export function useRoom(options: {
   const followRef = useRef(follow)
   followRef.current = follow
 
-  /** Splits large scenes so no frame trips the server's size cap. */
+  /**
+   * Splits large scenes so no frame trips the server's size cap. Only edits
+   * count for the pace: they need not wait for the answer to a repair.
+   */
   const sendScene = useCallback(
-    (elements: SceneElement[]) => {
+    (elements: SceneElement[], areEdits = false) => {
       let sent = false
       for (const frame of splitSceneFrames(elements, nextSeqRef.current)) {
         nextSeqRef.current = frame.seq + 1
         if (!sendFrame(frame.json)) continue
         deliveryRef.current.sent(frame.seq, frame.elements)
+        if (areEdits)
+          paceRef.current.sent(frame.seq, utf8ByteLength(frame.json))
         sent = true
       }
       return sent
@@ -266,15 +277,6 @@ export function useRoom(options: {
     if (isUnsaved()) return
     for (const resolve of flushedRef.current.splice(0)) resolve()
   }, [isUnsaved])
-
-  /** Resolves once the Room has every edit. Rejects at once with no Room. */
-  const flushScene = useCallback(async () => {
-    if (socketRef.current === null) throw new Error("Not connected")
-    await new Promise<void>((resolve) => {
-      flushedRef.current.push(resolve)
-      settleFlushes()
-    })
-  }, [settleFlushes])
 
   /** Re-sends the full scene, unless the Room answers the check in time. */
   const awaitCheck = useCallback(() => {
@@ -308,19 +310,60 @@ export function useRoom(options: {
     queueCheck()
   }, [queueCheck])
 
+  /** Sends the held edits as they are now, not each step that led there. */
+  const sendNow = useCallback(() => {
+    const elements = waitingRef.current
+    if (!elements) return
+    waitingRef.current = null
+    // The canvas changes elements in place before it reports them. Unnoted, a
+    // change sent here would pass for a later edit that never went out.
+    deliveryRef.current.changed(elements)
+    sendScene(broadcasterRef.current.catchUp(elements), true)
+    queueFullSync()
+  }, [sendScene, queueFullSync])
+
+  /** Sends the held edits, if any, once the pace allows. */
+  const sendWaiting = useCallback(() => {
+    if (holdTimerRef.current !== null) clearTimeout(holdTimerRef.current)
+    holdTimerRef.current = null
+    if (!waitingRef.current) return
+    const wait = paceRef.current.wait()
+    if (wait > 0) holdTimerRef.current = setTimeout(sendWaiting, wait)
+    else sendNow()
+  }, [sendNow])
+
+  /** Resolves once the Room has every edit. Rejects at once with no Room. */
+  const flushScene = useCallback(async () => {
+    if (socketRef.current === null) throw new Error("Not connected")
+    await new Promise<void>((resolve) => {
+      sendNow()
+      flushedRef.current.push(resolve)
+      settleFlushes()
+    })
+  }, [sendNow, settleFlushes])
+
   // Deltas wait for SCENE_INIT, or the catch-up would skip edits made while
   // dialing.
   const takeEdits = useCallback(
     (elements: readonly OrderedExcalidrawElement[]) => {
       if (canvasReadyRef.current) deliveryRef.current.changed(elements)
       if (!sceneInitializedRef.current) return
-      const delta = broadcasterRef.current.delta(elements)
+      const broadcaster = broadcasterRef.current
+      if (
+        waitingRef.current ||
+        (paceRef.current.wait() > 0 && broadcaster.hasMoved(elements))
+      ) {
+        waitingRef.current = elements
+        sendWaiting()
+        return
+      }
+      const delta = broadcaster.delta(elements)
       if (!delta) return
-      sendScene(delta)
+      sendScene(delta, true)
       // Also if nothing went out: the check must not rely on what did.
       queueFullSync()
     },
-    [sendScene, queueFullSync],
+    [sendScene, queueFullSync, sendWaiting],
   )
   takeEditsRef.current = takeEdits
 
@@ -355,6 +398,7 @@ export function useRoom(options: {
         api.getAppState(),
       )
       deliveryRef.current.merged(reconciled)
+      if (waitingRef.current) waitingRef.current = reconciled
       // Before updateScene: it fires onChange synchronously and would echo this merge.
       const behind = broadcasterRef.current.received(remote, reconciled)
       api.updateScene({
@@ -447,6 +491,11 @@ export function useRoom(options: {
       clearTimeout(checkTimerRef.current)
       checkTimerRef.current = null
     }
+    if (holdTimerRef.current !== null) clearTimeout(holdTimerRef.current)
+    holdTimerRef.current = null
+    // Still on the canvas, so the rejoin's catch-up has them.
+    waitingRef.current = null
+    paceRef.current = createSendPace()
     broadcasterRef.current = createSceneBroadcaster()
     deliveryRef.current.disconnected()
     sceneInitializedRef.current = false
@@ -557,6 +606,8 @@ export function useRoom(options: {
 
           case "SCENE_ACK":
             deliveryRef.current.acknowledged(message.payload.seq)
+            paceRef.current.acknowledged(message.payload.seq)
+            sendWaiting()
             settleFlushes()
             return
 
@@ -656,6 +707,7 @@ export function useRoom(options: {
       disposed = true
       if (retryTimer !== null) clearTimeout(retryTimer)
       beat?.stop()
+      sendNow()
       socketRef.current?.close()
       socketRef.current = null
       participantsRef.current = []
@@ -672,13 +724,35 @@ export function useRoom(options: {
     answerCheck,
     forgetConnection,
     settleFlushes,
+    sendNow,
+    sendWaiting,
   ])
+
+  // Held edits don't outlive a gesture, or wait in a tab that may be closed or
+  // frozen. `beforeunload`: its prompt stops this tab's timers.
+  useEffect(() => {
+    if (!room) return
+    // Excalidraw reports what the release changed after this event.
+    const onPointerUp = () => setTimeout(sendNow)
+    window.addEventListener("pointerup", onPointerUp)
+    window.addEventListener("blur", sendNow)
+    window.addEventListener("beforeunload", sendNow)
+    window.addEventListener("pagehide", sendNow)
+    document.addEventListener("visibilitychange", sendNow)
+    return () => {
+      window.removeEventListener("pointerup", onPointerUp)
+      window.removeEventListener("blur", sendNow)
+      window.removeEventListener("beforeunload", sendNow)
+      window.removeEventListener("pagehide", sendNow)
+      document.removeEventListener("visibilitychange", sendNow)
+    }
+  }, [room, sendNow])
 
   // Polled, as edits and answers come too often for React state.
   useEffect(() => {
     if (!room) return
     const timer = setInterval(
-      () => setUnsaved(deliveryRef.current.isLate()),
+      () => setUnsaved(deliveryRef.current.isLate(waitingRef.current !== null)),
       UNSAVED_CHECK_MS,
     )
     return () => {

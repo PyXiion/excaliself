@@ -24,7 +24,11 @@ import {
   ROOM_FULL_CLOSE_CODE,
   SCENE_UNREADABLE_CLOSE_CODE,
 } from "./protocol"
-import { orderByFractionalIndex, reconcileElements } from "./reconcile"
+import {
+  orderByFractionalIndex,
+  reconcileElements,
+  shouldDiscardRemoteElement,
+} from "./reconcile"
 import {
   createRoomRegistry,
   joinRoom,
@@ -35,6 +39,7 @@ import {
 } from "./room-session"
 import { roomPathForToken } from "./room-url"
 import { SYNC_FULL_SCENE_INTERVAL_MS } from "./scene-sync"
+import { ANSWER_TIMEOUT_MS, MAX_UNANSWERED_BYTES } from "./send-pace"
 import { CURSOR_INTERVAL_MS } from "./throttle"
 import type { ConnectionStatus } from "./use-room"
 import { CHECK_TIMEOUT_MS, useRoom } from "./use-room"
@@ -868,7 +873,7 @@ function openedRoom() {
     )
   }
   join(rendered.socket)
-  return { ...rendered, join }
+  return { ...rendered, api, join }
 }
 
 test("an edit counts as unsaved until the Room answers, sent or not", () => {
@@ -937,12 +942,334 @@ test("an edit the canvas has yet to report isn't lost in a merge", () => {
   expect(isUnsaved()).toBe(true)
 })
 
+// --- Edits held back while the connection is behind -------------------------
+
+const pass = (ms: number) =>
+  act(() => {
+    vi.advanceTimersByTime(ms)
+  })
+/** Longer than the space after one such batch. */
+const SPACE_MS = 200
+/** Element versions per frame. */
+const versionsSent = (socket: FakeSocket) =>
+  socket.scenesSent.map((sent) => sent.map((e) => `${e.id}${e.version}`))
+/** Enough for one unanswered frame to hold back the next edits: 3 bytes each. */
+const customData = { text: "語".repeat(Math.ceil(MAX_UNANSWERED_BYTES / 3)) }
+
+/** A joined tab that has just sent "a2", too big for more to follow it. */
+function behindRoom() {
+  const opened = openedRoom()
+  opened.change([element("a", 2, { customData })])
+  expect(versionsSent(opened.socket)).toEqual([["a2"]])
+  return opened
+}
+
+test("ordinary edits leave at once, answered or not", () => {
+  const { socket, change } = openedRoom()
+  const shapes = (version: number) =>
+    Array.from({ length: 50 }, (_, i) =>
+      element(`s${i}`, version, { index: `a${i}`, link: "x".repeat(900) }),
+    )
+  // A 150 ms round trip at 60 changes a second.
+  for (let step = 1; step <= 120; step++) {
+    change(shapes(step))
+    expect(socket.scenesSent).toHaveLength(step)
+    if (step > 9)
+      act(() =>
+        socket.receive({ type: "SCENE_ACK", payload: { seq: step - 10 } }),
+      )
+    pass(1000 / 60)
+  }
+})
+
+test("with much unanswered, the latest state goes out on the answer or the timeout", () => {
+  const { socket, change } = behindRoom()
+  change([element("a", 3, { customData })])
+  pass(1_000)
+  change([element("a", 4, { customData })])
+  expect(versionsSent(socket)).toEqual([["a2"]])
+
+  act(() => socket.acknowledge())
+  expect(versionsSent(socket)).toEqual([["a2"], ["a4"]])
+
+  // The Room refuses this one, so no answer comes.
+  change([element("a", 5)])
+  pass(ANSWER_TIMEOUT_MS)
+  expect(versionsSent(socket)).toEqual([["a2"], ["a4"], ["a5"]])
+  change([element("a", 6)])
+  expect(versionsSent(socket).at(-1)).toEqual(["a6"])
+})
+
+test("a full sync still unanswered holds nothing back", () => {
+  const { socket, change } = openedRoom()
+  change([element("a", 2, { customData })])
+  act(() => socket.acknowledge())
+  pass(SYNC_FULL_SCENE_INTERVAL_MS + CHECK_TIMEOUT_MS)
+  expect(versionsSent(socket)).toEqual([["a2"], ["a2"]])
+  change([element("a", 3)])
+  expect(versionsSent(socket).at(-1)).toEqual(["a3"])
+})
+
+test("a repair takes a held edit along, which isn't sent again", () => {
+  const { socket, change, isUnsaved } = behindRoom()
+  change([element("a", 3)])
+  act(() =>
+    socket.receive({
+      type: "SCENE_CHECKED",
+      payload: { buckets: [], elements: [] },
+    }),
+  )
+  expect(versionsSent(socket)).toEqual([["a2"], ["a3"]])
+  act(() => socket.acknowledge())
+  pass(SPACE_MS)
+  expect(versionsSent(socket)).toEqual([["a2"], ["a3"]])
+  expect(isUnsaved()).toBe(false)
+  change([element("a", 4)])
+  expect(versionsSent(socket).at(-1)).toEqual(["a4"])
+})
+
+test("a held edit survives a merge, which isn't echoed with it", () => {
+  const { socket, change } = behindRoom()
+  change([element("a", 3)])
+  act(() =>
+    socket.receive({
+      type: "SCENE_UPDATE",
+      payload: { elements: [element("b", 7, { index: "a1" })] },
+    }),
+  )
+  expect(versionsSent(socket)).toEqual([["a2"]])
+  act(() => socket.acknowledge())
+  pass(SPACE_MS)
+  expect(versionsSent(socket)).toEqual([["a2"], ["a3"]])
+})
+
+test("a merge the canvas has yet to report isn't taken for an edit", () => {
+  const { socket, api, change, isUnsaved } = openedRoom()
+  const b = element("b", 1, { index: "a1", customData })
+  change([element("a", 1), b])
+  change([element("a", 2), b])
+  api.onChange = () => {}
+  act(() =>
+    socket.receive({
+      type: "SCENE_UPDATE",
+      payload: { elements: [element("b", 7, { index: "a1" })] },
+    }),
+  )
+  act(() => socket.acknowledge())
+  pass(SPACE_MS)
+  expect(versionsSent(socket)).toEqual([["b1"], ["a2"]])
+  act(() => socket.acknowledge())
+  expect(isUnsaved()).toBe(false)
+})
+
+test("a change the canvas has yet to report goes out once, and is settled", () => {
+  const { socket, change, isUnsaved } = behindRoom()
+  const dragged = element("a", 3)
+  change([dragged])
+  // Excalidraw changes elements in place, and reports it on its next render.
+  dragged.version = 4
+  act(() => socket.acknowledge())
+  pass(SPACE_MS)
+  change([dragged])
+  act(() => socket.acknowledge())
+  expect(versionsSent(socket)).toEqual([["a2"], ["a4"]])
+  expect(isUnsaved()).toBe(false)
+})
+
+test.each<[string, () => void]>([
+  [
+    "the pointer is released",
+    () => window.dispatchEvent(new Event("pointerup")),
+  ],
+  ["the window loses focus", () => window.dispatchEvent(new Event("blur"))],
+  [
+    "leaving is asked about",
+    () => window.dispatchEvent(new Event("beforeunload")),
+  ],
+  ["the page goes away", () => window.dispatchEvent(new Event("pagehide"))],
+  [
+    "the tab is hidden",
+    () => document.dispatchEvent(new Event("visibilitychange")),
+  ],
+  ["the canvas unmounts", () => cleanup()],
+])("held edits leave at once when %s", (_label, happens) => {
+  const { socket, change } = behindRoom()
+  change([element("a", 3)])
+  expect(versionsSent(socket)).toEqual([["a2"]])
+  act(() => {
+    happens()
+    vi.advanceTimersByTime(0)
+  })
+  expect(versionsSent(socket)).toEqual([["a2"], ["a3"]])
+})
+
+test("leaving sends the held edits, and waits for their answer", async () => {
+  const { socket, change, flushScene } = behindRoom()
+  change([element("a", 3)])
+  const flushed = vi.fn()
+  const flush = flushScene().then(flushed)
+  expect(versionsSent(socket)).toEqual([["a2"], ["a3"]])
+  await act(async () => {})
+  expect(flushed).not.toHaveBeenCalled()
+  act(() => socket.acknowledge())
+  await flush
+})
+
+test("edits held as the connection drops go out with the rejoin", () => {
+  const { socket, change, isUnsaved, latest, join } = behindRoom()
+  change([element("a", 3)])
+  act(() => socket.close(1006))
+  act(() => {
+    window.dispatchEvent(new Event("blur"))
+  })
+  expect(isUnsaved()).toBe(true)
+
+  waitOutBackoff()
+  act(() => latest().open())
+  join(latest())
+  expect(versionsSent(latest())).toEqual([["a3"]])
+  act(() => latest().acknowledge())
+  expect(isUnsaved()).toBe(false)
+})
+
+test("answers lost with the old connection don't hold up the new one", () => {
+  const { socket, change, latest } = behindRoom()
+  act(() => socket.close(1006))
+  // The first redial, well within `ANSWER_TIMEOUT_MS`.
+  pass(2_000)
+  act(() => latest().open())
+  act(() =>
+    latest().receive({
+      type: "SCENE_INIT",
+      payload: { elements: [element("a", 2, { customData })] },
+    }),
+  )
+  change([element("a", 3)])
+  expect(versionsSent(latest())).toEqual([["a3"]])
+})
+
+test("edits held with every answer in aren't shown as unsaved", () => {
+  const { socket, change, showsUnsaved } = openedRoom()
+  pass(990)
+  // Uses up what may leave at once; the check comes as the next one waits.
+  let version = 2
+  let sent = 0
+  while (socket.scenesSent.length === sent) {
+    change([element("a", version++, { customData })])
+    act(() => socket.receive({ type: "SCENE_ACK", payload: { seq: sent } }))
+    sent++
+  }
+  pass(10)
+  expect(socket.scenesSent).toHaveLength(sent - 1)
+  expect(showsUnsaved()).toBe(false)
+  pass(SPACE_MS)
+  expect(socket.scenesSent).toHaveLength(sent)
+})
+
+test("no edit is lost between a tab and a Room that drops frames and connections", () => {
+  for (let seed = 1; seed <= 25; seed++) {
+    let state = seed
+    const below = (n: number) => {
+      state = (state * 48271) % 2147483647
+      return state % n
+    }
+    const ids = ["a", "b", "c"]
+    const start = ids.map((id, i) => element(id, 1, { index: `a${i}` }))
+    const inRoom = new Map(start.map((e) => [e.id, e]))
+    const edited = (e: SceneElement): SceneElement => ({
+      ...e,
+      version: e.version + 1,
+      versionNonce: below(1_000_000_000),
+      customData: below(3) === 0 ? customData : undefined,
+    })
+    const api = fakeExcalidraw(start)
+    const { change, isUnsaved, latest } = renderRoom(api)
+    let read = 0
+    const enter = () => {
+      read = 0
+      act(() =>
+        latest().receive({
+          type: "SCENE_INIT",
+          payload: { elements: [...inRoom.values()] },
+        }),
+      )
+    }
+    /** The Room takes in the oldest frame it has yet to read, or drops it. */
+    const roomReads = (drops: boolean) => {
+      const socket = latest()
+      const raw = socket.sent[read]
+      if (raw === undefined) return false
+      read++
+      const { type, payload } = JSON.parse(raw)
+      if (type !== "SCENE_UPDATE" || drops) return true
+      const refused: SceneElement[] = []
+      for (const theirs of payload.elements as SceneElement[]) {
+        const mine = inRoom.get(theirs.id)
+        if (mine && shouldDiscardRemoteElement({}, mine, theirs))
+          refused.push(mine)
+        else inRoom.set(theirs.id, theirs)
+      }
+      act(() => {
+        if (refused.length > 0)
+          socket.receive({
+            type: "SCENE_UPDATE",
+            payload: { elements: refused },
+          })
+        socket.receive({ type: "SCENE_ACK", payload: { seq: payload.seq } })
+      })
+      return true
+    }
+    enter()
+
+    for (let step = 0; step < 80; step++) {
+      const id = ids[below(ids.length)]
+      const action = below(20)
+      if (action < 9)
+        change(api.scene().map((e) => (e.id === id ? edited(e) : e)))
+      else if (action < 11) {
+        const theirs = edited(inRoom.get(id) as SceneElement)
+        inRoom.set(id, theirs)
+        act(() =>
+          latest().receive({
+            type: "SCENE_UPDATE",
+            payload: { elements: [theirs] },
+          }),
+        )
+      } else if (action < 13) pass(below(40))
+      else if (action < 14)
+        act(() => {
+          window.dispatchEvent(new Event("blur"))
+        })
+      else if (action < 19) roomReads(below(6) === 0)
+      else {
+        act(() => latest().close(1006))
+        waitOutBackoff()
+        act(() => latest().open())
+        enter()
+      }
+    }
+    // The full sync brings back what was dropped.
+    while (roomReads(false)) {}
+    pass(SYNC_FULL_SCENE_INTERVAL_MS + ANSWER_TIMEOUT_MS)
+    while (roomReads(false)) {}
+
+    expect(
+      api.scene().map((e) => [e.id, e.version, e.versionNonce]),
+      `seed ${seed}`,
+    ).toEqual(
+      ids.map((id) => {
+        const { version, versionNonce } = inRoom.get(id) as SceneElement
+        return [id, version, versionNonce]
+      }),
+    )
+    expect(isUnsaved(), `seed ${seed}`).toBe(false)
+    cleanup()
+    sockets = []
+  }
+})
+
 test("the status says so only once the answer is late", () => {
   const { socket, change, showsUnsaved } = openedRoom()
-  const pass = (ms: number) =>
-    act(() => {
-      vi.advanceTimersByTime(ms)
-    })
   change([element("a", 2)])
   pass(SLOW_ACK_MS - 1_000)
   expect(showsUnsaved()).toBe(false)
