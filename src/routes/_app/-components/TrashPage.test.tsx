@@ -87,7 +87,6 @@ vi.mock("@/features/trash/server", () => ({
 
 vi.mock("@/features/drawings/server", () => ({
   getDrawings: vi.fn(),
-  getDrawingWithFiles: vi.fn(),
   restoreDrawing: vi.fn(),
 }))
 
@@ -106,7 +105,6 @@ beforeEach(() => {
   vi.mocked(getFolders).mockResolvedValue([])
 })
 
-// Auto-cleanup needs vitest globals, which this repo leaves off.
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
