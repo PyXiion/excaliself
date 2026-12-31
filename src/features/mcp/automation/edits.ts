@@ -40,7 +40,7 @@ import { loadImageFiles } from "../export/scene-data"
 import { elementChange, planEdit } from "../scene/edit"
 import { planPictures } from "../scene/gallery"
 import { MAX_ELEMENTS, SceneInputError } from "../scene/skeleton"
-import { editInput } from "../tool-definitions"
+import { cursorId, editInput } from "../tool-definitions"
 import { ToolRefused } from "../tool-error"
 import { activityFor, editKind } from "./activity"
 import {
@@ -57,6 +57,7 @@ import {
 // cannot submit raw scenes, add HTML, change button targets or use the library.
 export const serviceEditInput = z.strictObject({
   id: identifier,
+  cursorId,
   add: editInput.shape.add,
   images: editInput.shape.images,
   gallery: editInput.shape.gallery,
@@ -80,6 +81,7 @@ const writeFields = {
 export const commitInput = serviceEditInput.extend(writeFields)
 export const rollbackInput = z.strictObject({
   id: identifier,
+  cursorId,
   changeId: identifier.describe(
     "The most recent service edit, from drawing_history.",
   ),
@@ -308,7 +310,10 @@ export async function writeServiceEdit(
   if (!found) throw new ToolRefused("Drawing not found.")
   const rollback = "changeId" in input
   const kind = rollback ? "rollback" : "edit"
-  const request = requestFor(client, kind, input)
+  // A retry can be picked up by another worker on this same connection.
+  // Cursor routing never changes the operation identity or undo payload.
+  const { cursorId: worker, ...operation } = input
+  const request = requestFor(client, kind, operation)
   const result = await commitRoomChange(rooms, id, async (current) =>
     db.transaction(async (tx) => {
       const [drawing] = await tx
@@ -375,6 +380,7 @@ export async function writeServiceEdit(
           space,
           rollback ? "rollback" : editKind(input),
           changes,
+          worker,
         ),
       }
     }),

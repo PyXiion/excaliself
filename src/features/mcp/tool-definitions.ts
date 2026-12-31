@@ -2,6 +2,7 @@
 // and building these schemas each time cost more than most tools' work.
 
 import { z } from "zod"
+import { MAX_AGENT_STOPS } from "@/features/collab/protocol"
 import { MAX_DRAWING_IMAGE_BYTES } from "@/features/collab/room-files"
 import {
   MAX_ROOM_ELEMENTS,
@@ -70,8 +71,18 @@ const drawingId = z
   .string()
   .describe("A drawing id from list_drawings or search_drawings.")
 
+// An opaque visual lane within one credential. Never used for access or writes.
+export const cursorId = z
+  .string()
+  .regex(/^[a-zA-Z0-9_-]{1,32}$/)
+  .optional()
+  .describe(
+    "Optional. When several workers share this connection, use a different short cursorId per worker and keep it stable across its calls. No names or secrets.",
+  )
+
 /** What an edit asks for; edit_drawing and preview_drawing_edit share it. */
 const editFields = {
+  cursorId,
   add: z.array(elementSkeleton).max(MAX_ELEMENTS).default([]),
   embeds: embedPlacements,
   gallery: galleryInput.optional(),
@@ -146,6 +157,15 @@ export const toolDefinitions = {
       id: z
         .string()
         .describe("A drawing id from list_drawings or search_drawings."),
+      cursorId,
+      focusIds: z
+        .array(z.string().min(1).max(200))
+        .min(1)
+        .max(MAX_AGENT_STOPS)
+        .optional()
+        .describe(
+          "Point at existing elements being examined on the live shared board, in order. Up to six element ids. The full summary is unchanged. Omit with embedId.",
+        ),
       embedId: z
         .string()
         .optional()
@@ -164,6 +184,7 @@ export const toolDefinitions = {
       id: z
         .string()
         .describe("A drawing id from list_drawings or search_drawings."),
+      cursorId,
       format: z.enum(["png", "svg"]).default("png").describe('Default "png".'),
       darkMode: z
         .boolean()
@@ -202,6 +223,7 @@ Images are left out by default: their elements stay, but show as missing images.
       id: z
         .string()
         .describe("A drawing id from list_drawings or search_drawings."),
+      cursorId,
       includeImages: z
         .boolean()
         .default(false)

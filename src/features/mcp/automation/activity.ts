@@ -6,6 +6,7 @@ import {
 } from "@/features/collab/protocol"
 import type { RoomActivity } from "@/features/collab/room-session"
 import { isSharedSpace } from "@/features/spaces/space-ids"
+import { ToolRefused } from "../tool-error"
 import type { Client } from "./receipts"
 
 const salt = randomBytes(32)
@@ -32,6 +33,33 @@ export function editKind(input: {
   return "remove"
 }
 
+/** A reader can point at visible elements by id but cannot supply arbitrary
+ * coordinates, text or a participant identity to the Room. */
+export function focusTargets(
+  elements: Record<string, unknown>[],
+  ids: string[],
+) {
+  const visible = new Map(
+    elements.filter((el) => !el.isDeleted).map((el) => [el.id, el]),
+  )
+  return [...new Set(ids)].map((id) => {
+    const element = visible.get(id)
+    if (!element) throw new ToolRefused("Focus element not found.")
+    return element
+  })
+}
+
+/** Resolve only positions the viewers can already see. Never broadcast the
+ * coordinates, text or proposed additions of an unapproved preview. */
+export function previewTargets(
+  current: Record<string, unknown>[],
+  changes: Record<string, unknown>[],
+) {
+  const affected = new Set(changes.map((el) => el.id))
+  const targets = current.filter((el) => !el.isDeleted && affected.has(el.id))
+  return targets.length ? targets : current
+}
+
 /** Visit real changed locations, once per card. A connector ends at its
  * final point. A removed element leaves its last location in its tombstone. */
 export function activityFor(
@@ -40,17 +68,30 @@ export function activityFor(
   space: string,
   kind: AgentActivity["kind"],
   changes: Record<string, unknown>[],
+  cursorId?: string,
 ): RoomActivity | undefined {
   if (!client.credentialId || !isSharedSpace(space)) return
   const groups = new Set<string>()
   const containers = new Set(changes.map((el) => el.id))
   const targets: AgentPoint[] = []
   for (const el of changes) {
-    if (kind === "read" && el.isDeleted) continue
-    if (el.type === "text" && el.containerId && containers.has(el.containerId))
+    if (
+      el.isDeleted &&
+      kind !== "remove" &&
+      kind !== "edit" &&
+      kind !== "rollback"
+    )
+      continue
+    if (
+      kind !== "focus" &&
+      el.type === "text" &&
+      el.containerId &&
+      containers.has(el.containerId)
+    )
       continue
     const group = Array.isArray(el.groupIds) ? el.groupIds[0] : null
-    if (typeof group === "string" && groups.has(group)) continue
+    if (kind !== "focus" && typeof group === "string" && groups.has(group))
+      continue
     const { x, y } = el
     if (typeof x !== "number" || typeof y !== "number") continue
     const width = typeof el.width === "number" ? el.width : 0
@@ -91,7 +132,7 @@ export function activityFor(
   // Stable within this drawing, independent of the bearer secret. No user,
   // credential ID, prompt or file bytes are part of the transmitted cue.
   const agent = createHmac("sha256", salt)
-    .update(JSON.stringify([drawingId, client.credentialId]))
+    .update(JSON.stringify([drawingId, client.credentialId, cursorId]))
     .digest("hex")
     .slice(0, 12)
   return { space, cue: { agent, kind, points } }

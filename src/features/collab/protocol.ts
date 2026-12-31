@@ -89,13 +89,28 @@ export type ClientMessage =
   /** Empty payload, so every message has the same shape. */
   | { type: "PING"; payload: Record<string, never> }
 
-// A short highlight of a real board read or an applied edit. A server-only
+// A live highlight of an authorized MCP operation. A server-only
 // message with no seat, cursor button, participant or editable scene data.
 export const MAX_AGENT_STOPS = 6
 export type AgentPoint = { x: number; y: number }
+const AGENT_ACTIONS = [
+  "read",
+  "focus",
+  "check",
+  "preview",
+  "export",
+  "add",
+  "edit",
+  "remove",
+  "rollback",
+] as const
+const isAgentAction = (
+  value: unknown,
+): value is (typeof AGENT_ACTIONS)[number] =>
+  AGENT_ACTIONS.some((action) => action === value)
 export type AgentActivity = {
   agent: string
-  kind: "read" | "add" | "edit" | "remove" | "rollback"
+  kind: (typeof AGENT_ACTIONS)[number]
   points: AgentPoint[]
 }
 
@@ -379,11 +394,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     if (
       typeof agent !== "string" ||
       !/^[a-f0-9]{12}$/.test(agent) ||
-      (kind !== "read" &&
-        kind !== "add" &&
-        kind !== "edit" &&
-        kind !== "remove" &&
-        kind !== "rollback") ||
+      !isAgentAction(kind) ||
       !Array.isArray(points) ||
       !points.length ||
       points.length > MAX_AGENT_STOPS

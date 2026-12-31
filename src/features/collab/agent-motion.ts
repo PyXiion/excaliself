@@ -12,7 +12,8 @@ const IN = 230
 const REST = 290
 const MOVE = 510
 const STEP = REST + MOVE
-const TAIL = 1350
+// A single target outlasts the server's 2.5s slow-render heartbeat.
+const TAIL = 3200
 const OUT = 310
 const smooth = (t: number) => t * t * (3 - 2 * t)
 const clamp = (t: number) => Math.min(1, Math.max(0, t))
@@ -22,9 +23,10 @@ export function motionAt(
   view: View,
   elapsed: number,
   reduced: boolean,
+  previous?: AgentPoint,
 ) {
   if (reduced)
-    return elapsed >= 1800
+    return elapsed >= TAIL
       ? null
       : {
           ...screen(points[points.length - 1], view),
@@ -32,9 +34,28 @@ export function motionAt(
           ring: 0,
           angle: 0,
         }
-  const end = IN + (points.length - 1) * STEP + TAIL
+  // A new target can arrive in the middle of any stroke. Retarget from the
+  // last drawn scene point, even if the viewer panned or zoomed meanwhile.
+  const entry = previous ? 370 : IN
+  if (previous && elapsed < entry) {
+    const from = screen(previous, view)
+    const to = screen(points[0], view)
+    const t = smooth(clamp(elapsed / entry))
+    const dx = to.x - from.x,
+      dy = to.y - from.y
+    const lift =
+      Math.sin(t * Math.PI) * Math.min(24, Math.hypot(dx, dy) * 0.075)
+    return {
+      x: from.x + dx * t,
+      y: from.y + dy * t - lift,
+      angle: Math.sign(dx) * lift * 0.46,
+      opacity: 1,
+      ring: 0,
+    }
+  }
+  const end = entry + (points.length - 1) * STEP + TAIL
   if (elapsed >= end) return null
-  const time = Math.max(0, elapsed - IN)
+  const time = Math.max(0, elapsed - entry)
   const index = Math.min(points.length - 1, Math.floor(time / STEP))
   const local = time - index * STEP
   const from = screen(points[index], view)
@@ -52,8 +73,34 @@ export function motionAt(
       clamp(elapsed / 100),
       smooth(clamp((end - elapsed) / OUT)),
     ),
-    ring: elapsed < IN ? 0 : clamp(local / 440),
+    ring: elapsed < entry ? 0 : clamp(local / 440),
     angle: Math.sign(dx) * lift * 0.46,
+  }
+}
+
+/** Keep an off-screen operation discoverable without moving the camera.
+ * Intersect the ray from the viewport center with the inset screen edges. */
+export function visibleTip(
+  state: AgentPoint & { angle: number },
+  view: { width: number; height: number },
+) {
+  const { x, y, angle } = state
+  if (x >= 0 && y >= 0 && x <= view.width && y <= view.height)
+    return { x, y, angle, edge: false }
+  const cx = view.width / 2,
+    cy = view.height / 2
+  const dx = x - cx,
+    dy = y - cy
+  const scale = Math.min(
+    1,
+    Math.max(1, cx - 22) / Math.max(1, Math.abs(dx)),
+    Math.max(1, cy - 62) / Math.max(1, Math.abs(dy)),
+  )
+  return {
+    x: cx + dx * scale,
+    y: cy + dy * scale,
+    angle: (Math.atan2(dy, dx) * 180) / Math.PI + 135,
+    edge: true,
   }
 }
 
@@ -67,7 +114,7 @@ const palette = [
 ]
 export type ActiveCursor = AgentActivity & { color: string; sequence: number }
 
-/** A quick second change by the same agent replaces its old animation.
+/** Each agent keeps its mounted pointer across consecutive operations.
  * Concurrent agents use different colors even if their first choices match. */
 export function showActivity(
   active: ActiveCursor[],
@@ -78,7 +125,6 @@ export function showActivity(
     .filter((c) => c.agent !== activity.agent)
     .slice(1 - palette.length)
   const held = active.find((c) => c.agent === activity.agent)
-  if (held?.kind === "read" && activity.kind === "read") return active
   let slot = Number.parseInt(activity.agent.slice(0, 4), 16) % palette.length
   while (others.some((c) => c.color === palette[slot]))
     slot = (slot + 1) % palette.length

@@ -8,8 +8,10 @@ import { roomElements } from "@/features/collab/room-session"
 import { parseStoredScene } from "@/features/collab/scene-store"
 import { referencedFileIds } from "@/features/drawings/scene-write"
 import { visibleLiveTo } from "@/features/spaces/access"
+import { cursorId } from "../tool-definitions"
 import { ToolRefused } from "../tool-error"
 import { batchInput, importBatch } from "./import-batch"
+import { showAgent } from "./live"
 import {
   type Client,
   describeScene,
@@ -57,7 +59,12 @@ export async function readCurrent(db: Db, client: Client, id: string) {
   }
 }
 
-export async function inspectDrawing(db: Db, client: Client, id: string) {
+export async function inspectDrawing(
+  db: Db,
+  client: Client,
+  id: string,
+  worker?: string,
+) {
   const { visible, space, live, elements } = await readCurrent(db, client, id)
   const files = referencedFileIds(elements)
   const available = await db
@@ -69,6 +76,7 @@ export async function inspectDrawing(db: Db, client: Client, id: string) {
     .leftJoin(drawingFiles, eq(drawings.id, drawingFiles.drawingId))
     .where(and(visible, eq(drawings.space, space)))
   if (!available.length) throw new ToolRefused("Drawing not found.")
+  showAgent(client, id, space, "check", elements, worker)
   let imageBytes = 0
   for (const file of available)
     if (file.id && files.delete(file.id)) imageBytes += file.bytes
@@ -124,10 +132,11 @@ export function registerBatchTools(
       title: "Check drawing revision and images",
       description:
         "Get the current element revision, counts of live elements and distinct referenced images, stored image bytes and missing images. Includes live Room edits. Check after a write, then export_drawing to inspect the result visually.",
-      inputSchema: z.strictObject({ id: identifier }),
+      inputSchema: z.strictObject({ id: identifier, cursorId }),
       annotations: { readOnlyHint: true },
     },
-    ({ id }) => resultOf(() => inspectDrawing(db, client, id)),
+    ({ id, cursorId }) =>
+      resultOf(() => inspectDrawing(db, client, id, cursorId)),
   )
   server.registerTool(
     "drawing_history",

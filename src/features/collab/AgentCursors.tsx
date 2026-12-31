@@ -15,11 +15,16 @@ import {
   motionAt,
   placeBadge,
   showActivity,
+  visibleTip,
 } from "./agent-motion"
-import type { AgentActivity } from "./protocol"
+import type { AgentActivity, AgentPoint } from "./protocol"
 
 const action = {
   read: () => m.agent_cursor_read(),
+  focus: () => m.agent_cursor_focus(),
+  check: () => m.agent_cursor_check(),
+  preview: () => m.agent_cursor_preview(),
+  export: () => m.agent_cursor_export(),
   add: () => m.agent_cursor_add(),
   edit: () => m.agent_cursor_edit(),
   remove: () => m.agent_cursor_remove(),
@@ -71,7 +76,7 @@ export function AgentCursors({
     >
       {active.map((cursor) => (
         <AgentCursor
-          key={cursor.sequence}
+          key={cursor.agent}
           cursor={cursor}
           occupied={occupied.current}
           api={api}
@@ -97,6 +102,7 @@ function AgentCursor({
   const label = useRef<HTMLDivElement>(null)
   const arrow = useRef<SVGSVGElement>(null)
   const ripple = useRef<HTMLDivElement>(null)
+  const lastPoint = useRef<AgentPoint | undefined>(undefined)
   useEffect(() => {
     const node = root.current,
       tag = label.current,
@@ -106,28 +112,40 @@ function AgentCursor({
     const width = tag.offsetWidth
     const quiet = window.matchMedia("(prefers-reduced-motion: reduce)")
     const start = performance.now()
+    const previous = lastPoint.current
     let frame = 0
     const draw = (now: number) => {
       const view = api.getAppState()
-      const state = motionAt(cursor.points, view, now - start, quiet.matches)
+      const state = motionAt(
+        cursor.points,
+        view,
+        now - start,
+        quiet.matches,
+        previous,
+      )
       if (!state || document.hidden) {
         finish(cursor.sequence)
         return
       }
-      const { opacity, ring: progress, angle } = state
-      const x = Math.round(state.x)
-      const y = Math.round(state.y)
-      node.style.opacity = String(
-        x < 0 || x > view.width || y < 0 || y > view.height ? 0 : opacity,
-      )
+      lastPoint.current = {
+        x: state.x / view.zoom.value - view.scrollX,
+        y: state.y / view.zoom.value - view.scrollY,
+      }
+      const { opacity, ring: progress } = state
+      const pointer = visibleTip(state, view)
+      const { angle, edge } = pointer
+      const x = Math.round(pointer.x)
+      const y = Math.round(pointer.y)
+      node.style.opacity = String(opacity)
+      tip.style.color = edge ? cursor.color : "#211e19"
       node.style.transform = `translate3d(${x}px,${y}px,0)`
       tip.style.transform = `rotate(${angle}deg)`
       const badge = placeBadge(x, y, width, view, occupied, cursor.sequence)
-      if (x >= 0 && y >= 0 && x <= view.width && y <= view.height)
-        occupied.set(cursor.sequence, badge)
-      else occupied.delete(cursor.sequence)
+      occupied.set(cursor.sequence, badge)
       tag.style.transform = `translate(${badge.left - x}px,${badge.top - y}px)`
-      ring.style.opacity = String(progress > 0 ? (1 - progress) ** 2 : 0)
+      ring.style.opacity = String(
+        !edge && progress > 0 ? (1 - progress) ** 2 : 0,
+      )
       ring.style.transform = `scale(${0.25 + progress})`
       frame = requestAnimationFrame(draw)
     }
@@ -159,7 +177,7 @@ function AgentCursor({
       >
         <path
           d="M1.4 1.9Q1.15 1.1 2 1.4L16.2 6.3Q17 6.6 16.1 7L10.1 9.5Q9.7 9.6 9.5 10.1L7.1 16Q6.7 16.9 6.4 16.1Z"
-          fill="#211e19"
+          fill="currentColor"
           stroke="white"
           strokeWidth="1.3"
           strokeLinejoin="round"

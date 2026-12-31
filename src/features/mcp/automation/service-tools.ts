@@ -5,6 +5,7 @@ import { loadImageFiles, sceneBackgroundColor } from "../export/scene-data"
 import { reviewResult } from "../review/result"
 import { reviewScene } from "../review/review"
 import { toolDefinitions } from "../tool-definitions"
+import { previewTargets } from "./activity"
 import {
   commitInput,
   planServiceEdit,
@@ -12,6 +13,7 @@ import {
   serviceEditInput,
   writeServiceEdit,
 } from "./edits"
+import { showAgent, whileRendering } from "./live"
 import { describeScene, safeError } from "./receipts"
 import { readCurrent, resultOf } from "./tools"
 
@@ -42,31 +44,41 @@ export function registerServiceTools(
     },
     async ({ view, ...input }) => {
       try {
-        const { elements: current, envelope } = await readCurrent(
-          db,
+        const {
+          elements: current,
+          envelope,
+          space,
+        } = await readCurrent(db, client, input.id)
+        const plan = await planServiceEdit(db, current, input)
+        const cue = showAgent(
           client,
           input.id,
+          space,
+          "preview",
+          previewTargets(current, plan.changes),
+          input.cursorId,
         )
-        const plan = await planServiceEdit(db, current, input)
-        const review = await reviewScene({
-          elements: plan.after,
-          loadFiles: async (images) => {
-            const files = await loadImageFiles(db, input.id, images)
-            for (const file of plan.files)
-              files.set(file.fileId, {
-                id: file.fileId,
-                mimeType: file.mimeType,
-                dataURL: file.dataUrl,
-                created: Date.now(),
-              })
-            return files
-          },
-          backgroundColor: sceneBackgroundColor(envelope),
-          focus: new Set(plan.changes.map((el) => el.id)),
-          before: new Map(current.map((el) => [el.id, el])),
-          refOf: (id) => id,
-          view,
-        })
+        const review = await whileRendering(input.id, cue, () =>
+          reviewScene({
+            elements: plan.after,
+            loadFiles: async (images) => {
+              const files = await loadImageFiles(db, input.id, images)
+              for (const file of plan.files)
+                files.set(file.fileId, {
+                  id: file.fileId,
+                  mimeType: file.mimeType,
+                  dataURL: file.dataUrl,
+                  created: Date.now(),
+                })
+              return files
+            },
+            backgroundColor: sceneBackgroundColor(envelope),
+            focus: new Set(plan.changes.map((el) => el.id)),
+            before: new Map(current.map((el) => [el.id, el])),
+            refOf: (id) => id,
+            view,
+          }),
+        )
         return reviewResult(review, {
           saved: false,
           baseRevision: describeScene(current).revision,

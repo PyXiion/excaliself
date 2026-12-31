@@ -16,7 +16,16 @@ import {
   memberForToken,
   revokeAccessToken,
 } from "@/features/access-tokens/tokens"
+import {
+  type AgentActivity,
+  parseServerMessage,
+} from "@/features/collab/protocol"
 import { rooms } from "@/features/collab/room-registry"
+import {
+  joinRoom,
+  leaveRoom,
+  type RoomPeer,
+} from "@/features/collab/room-session"
 import { parseStoredScene } from "@/features/collab/scene-store"
 import {
   createGrant,
@@ -30,6 +39,7 @@ import {
 } from "@/features/oauth/grants"
 import { mcpHandler } from "@/routes/api/mcp"
 import { commitInput, writeServiceEdit } from "./edits"
+import { whileRendering } from "./live"
 import { asService } from "./receipts"
 
 vi.mock("@/db", () => ({
@@ -101,6 +111,7 @@ async function invoke(name: string, args: object, token = first) {
   const { result, error } = JSON.parse(text.match(/^data: (.*)$/m)?.[1] ?? text)
   if (error || result.isError)
     throw new Error(error?.message ?? result.content[0].text)
+  if (name === "read_drawing") return result.content[0].text
   return JSON.parse(result.content[0].text)
 }
 
@@ -165,7 +176,7 @@ test("an opted-in OAuth connection can commit and undo, with a stable journal ac
   const [{ id: grantId }] = await listGrants(db, "admin")
   const ordinary = await connect()
   const { id, revision } = await create("oauth-base")
-  const edit = { id, change: [{ id: "start", x: 71 }] }
+  const edit = { id, cursorId: "planner", change: [{ id: "start", x: 71 }] }
   const args = {
     ...edit,
     baseRevision: revision,
@@ -233,7 +244,13 @@ test("an opted-in OAuth connection can commit and undo, with a stable journal ac
   await expect(writeServiceEdit(db, queued, pending)).rejects.toThrow(
     "access ended",
   )
-  expect(await invoke("commit_drawing_edit", args, next.accessToken)).toEqual({
+  expect(
+    await invoke(
+      "commit_drawing_edit",
+      { ...args, cursorId: "recovery" },
+      next.accessToken,
+    ),
+  ).toEqual({
     ...receipt,
     replayed: true,
   })
@@ -260,6 +277,103 @@ test("an opted-in OAuth connection can commit and undo, with a stable journal ac
   expect(
     await memberForOAuthToken(db, ordinary.accessToken, true),
   ).toMatchObject({ spaceIds: null })
+})
+
+test("a live member receives scoped MCP cursors through the real Room encoder and browser decoder", async () => {
+  const { id, revision } = await create("presence")
+  const seen: AgentActivity[] = []
+  const peer: RoomPeer = {
+    id: "observer",
+    bufferedAmount: 0,
+    publish: vi.fn(),
+    subscribe: vi.fn(),
+    close: vi.fn(),
+    send(frame) {
+      const event = parseServerMessage(frame)
+      if (event?.type === "AGENT_ACTIVITY") seen.push(event.payload)
+    },
+  }
+  await joinRoom(rooms, id, peer, {
+    userId: "admin",
+    sessionId: "test",
+    displayName: "Observer",
+    image: null,
+    canEdit: true,
+    spaces: new Map([["studio", "edit"]]),
+  })
+  try {
+    const focus = { id, cursorId: "worker-a", focusIds: ["start"] }
+    await invoke("read_drawing", focus)
+    await invoke("read_drawing", { ...focus, cursorId: "worker-b" })
+    expect(seen.map((e) => e.kind)).toEqual(["focus", "focus"])
+    expect(seen[0].agent).not.toBe(seen[1].agent)
+    expect(seen[0].points).toEqual(seen[1].points)
+    const other = await agent("other-space", "other")
+    await expect(invoke("read_drawing", focus, other.token)).rejects.toThrow()
+    for (const invalid of [
+      { focusIds: ["missing"] },
+      { focusIds: Array(7).fill("start") },
+      { cursorId: " " },
+      { cursorId: "x".repeat(33) },
+      { embedId: "start" },
+    ])
+      await expect(
+        invoke("read_drawing", { ...focus, ...invalid }),
+      ).rejects.toThrow()
+    expect(seen).toHaveLength(2)
+    const target = { id, cursorId: "worker-a" }
+    const plan = { ...target, change: [{ id: "start", x: 700 }] }
+    await invoke("preview_drawing_edit", plan)
+    await invoke("inspect_drawing", target)
+    expect(seen[2].points).toEqual(seen[0].points)
+    expect((await stored(id)).elements[0].x).toBe(10)
+    const input = {
+      ...plan,
+      baseRevision: revision,
+      idempotencyKey: "presence-write",
+      summary: "Move",
+    }
+    await invoke("commit_drawing_edit", input)
+    await invoke("commit_drawing_edit", { ...input, cursorId: "other-worker" })
+    expect(seen.map((e) => e.kind)).toEqual([
+      "focus",
+      "focus",
+      "preview",
+      "check",
+      "edit",
+    ])
+    expect(seen[4].points[0].x).toBeGreaterThan(700)
+    expect(seen.slice(2).every((e) => e.agent === seen[0].agent)).toBe(true)
+    expect(JSON.stringify(seen)).not.toContain("worker-")
+    vi.useFakeTimers()
+    try {
+      const cue = { space: "studio", cue: seen[2] }
+      let finish: () => void = () => undefined
+      const render = whileRendering(
+        id,
+        cue,
+        () =>
+          new Promise<string>((resolve) => {
+            finish = () => resolve("ready")
+          }),
+      )
+      await vi.advanceTimersByTimeAsync(2600)
+      expect(seen).toHaveLength(6)
+      finish()
+      expect(await render).toBe("ready")
+      await expect(
+        whileRendering(id, cue, async () => {
+          throw new Error("failed render")
+        }),
+      ).rejects.toThrow("failed render")
+      await vi.advanceTimersByTimeAsync(5100)
+      expect(seen).toHaveLength(6)
+    } finally {
+      vi.useRealTimers()
+    }
+  } finally {
+    await leaveRoom(rooms, id, peer)
+  }
 })
 
 test("MCP preview, two competing agents, retry and revision-guarded inverse", async () => {

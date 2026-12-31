@@ -5,6 +5,7 @@ import {
   motionAt,
   placeBadge,
   showActivity,
+  visibleTip,
 } from "./agent-motion"
 
 const points = [
@@ -25,15 +26,60 @@ test("motion pauses at real scene coordinates, follows the current camera and fa
   expect(
     motionAt(points, { ...view, scrollX: 0, zoom: { value: 1 } }, 1030, false),
   ).toMatchObject({ x: 100, y: 192 })
-  expect(motionAt(points, view, 2320, false)?.opacity).toBeLessThan(1)
-  expect(motionAt(points, view, 2500, false)).toBeNull()
+  expect(motionAt(points, view, 4170, false)?.opacity).toBeLessThan(1)
+  expect(motionAt(points, view, 4350, false)).toBeNull()
+})
+
+test("a new live action glides from the last scene point and stays opaque across a pan", () => {
+  const previous = { x: 1, y: 10 }
+  expect(motionAt(points, view, 0, false, previous)).toMatchObject({
+    x: 12,
+    y: 4,
+    opacity: 1,
+  })
+  expect(motionAt(points, view, 185, false, previous)?.x).toBeCloseTo(8)
+  expect(motionAt(points, view, 370, false, previous)).toMatchObject({
+    x: 4,
+    y: 0,
+    opacity: 1,
+  })
+  expect(
+    motionAt(points, { ...view, scrollX: 105 }, 370, false, previous),
+  ).toMatchObject({ x: 204, y: 0, opacity: 1 })
+  expect(motionAt(points, view, 100, true, previous)).toMatchObject({
+    x: 210,
+    y: 384,
+    opacity: 1,
+  })
+})
+
+test("visible targets keep their coordinates and offscreen arrows point outwards", () => {
+  const viewport = { width: 600, height: 400 }
+  expect(visibleTip({ x: 5, y: 30, angle: 3 }, viewport)).toEqual({
+    x: 5,
+    y: 30,
+    angle: 3,
+    edge: false,
+  })
+  expect(visibleTip({ x: 930, y: 200, angle: 8 }, viewport)).toEqual({
+    x: 578,
+    y: 200,
+    angle: 135,
+    edge: true,
+  })
+  expect(visibleTip({ x: 300, y: -30, angle: 8 }, viewport)).toEqual({
+    x: 300,
+    y: 62,
+    angle: 45,
+    edge: true,
+  })
 })
 
 test("reduced motion shows a single stationary badge with no effects", () => {
   const still = { x: 210, y: 384, opacity: 1, ring: 0, angle: 0 }
   expect(motionAt(points, view, 0, true)).toEqual(still)
   expect(motionAt(points, view, 1600, true)).toEqual(still)
-  expect(motionAt(points, view, 1800, true)).toBeNull()
+  expect(motionAt(points, view, 3200, true)).toBeNull()
 })
 
 test("readers start apart, actions replace a cursor and six simultaneous agents keep distinct accents", () => {
@@ -47,7 +93,14 @@ test("readers start apart, actions replace a cursor and six simultaneous agents 
   active = showActivity(active, read(2), 2)
   expect(active[0].points[0]).not.toEqual(active[1].points[0])
   const color = active[0].color
-  active = showActivity(active, { ...read(1), kind: "add" }, 3)
+  active = showActivity(active, { ...read(1), points: [points[1]] }, 3)
+  expect(active[1]).toMatchObject({
+    kind: "read",
+    color,
+    sequence: 3,
+    points: [points[1]],
+  })
+  active = showActivity(active, { ...read(1), kind: "add" }, 4)
   expect(active).toHaveLength(2)
   expect(active[1]).toMatchObject({ kind: "add", points, color })
   for (let i = 4; i <= 12; i++) active = showActivity(active, read(i), i)

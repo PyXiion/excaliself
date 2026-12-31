@@ -22,8 +22,22 @@ test("only the server can send bounded, anonymous agent activity", () => {
     payload,
   })
   expect(parseClientMessage(pack())).toBeNull()
-  for (const kind of ["add", "edit", "remove", "rollback"])
-    expect(parseServerMessage(pack({ kind }))?.type).toBe("AGENT_ACTIVITY")
+  for (const kind of [
+    "focus",
+    "check",
+    "preview",
+    "export",
+    "add",
+    "edit",
+    "remove",
+    "rollback",
+  ]) {
+    expect(parseServerMessage(pack({ kind }))).toMatchObject({
+      type: "AGENT_ACTIVITY",
+      payload: { kind },
+    })
+    expect(parseClientMessage(pack({ kind }))).toBeNull()
+  }
   for (const invalid of [
     { agent: "client" },
     { kind: "apply" },
