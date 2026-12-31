@@ -45,6 +45,8 @@ test("CLI creates fixtures, sends a checked batch, verifies live metadata, and r
     images: 1,
   }
   let missing = 0
+  let changeStatus: string | undefined
+  const calls: { name: string; arguments: Record<string, unknown> }[] = []
   const server = createServer(async (request, response) => {
     if (request.headers.authorization !== `Bearer ${token}`) {
       response.writeHead(401).end()
@@ -74,10 +76,21 @@ test("CLI creates fixtures, sends a checked batch, verifies live metadata, and r
       })
     if (body.method === "notifications/initialized")
       return void response.writeHead(202).end()
+    calls.push(body.params)
+    const checked = body.params.name === "inspect_drawing" && changeStatus
     const content = [
       {
         type: "text",
-        text: JSON.stringify({ ...receipt, missingImages: missing }),
+        text: JSON.stringify({
+          ...receipt,
+          missingImages: missing,
+          ...(checked && {
+            changeStatus,
+            revision: "later",
+            elements: 40,
+            images: 5,
+          }),
+        }),
       },
     ]
     const resource = {
@@ -122,6 +135,71 @@ test("CLI creates fixtures, sends a checked batch, verifies live metadata, and r
   )
   missing = 1
   await expect(call(...batch)).rejects.toMatchObject({
+    code: 2,
+    stdout: expect.stringContaining('"verified": false'),
+  })
+  missing = 0
+  const edit = join(dir, "edit.json")
+  await writeFile(
+    edit,
+    JSON.stringify({ add: [{ type: "rectangle", label: "Review" }] }),
+  )
+  const append = [
+    "append",
+    "--id",
+    "demo",
+    "--input",
+    edit,
+    "--summary",
+    "Add block",
+    "--key",
+    "new-block",
+  ]
+  changeStatus = "unchanged"
+  const result = JSON.parse((await call(...append)).stdout)
+  expect(calls.slice(-2)).toEqual([
+    {
+      name: "append_drawing",
+      arguments: {
+        id: "demo",
+        summary: "Add block",
+        idempotencyKey: "new-block",
+        add: [{ type: "rectangle", label: "Review" }],
+      },
+    },
+    { name: "inspect_drawing", arguments: { id: "demo", changeId: "change" } },
+  ])
+  expect(result).toMatchObject({
+    saved: true,
+    verified: true,
+    revision: "new",
+    currentRevision: "later",
+    changeStatus: "unchanged",
+  })
+  changeStatus = "changed"
+  await expect(call(...append)).rejects.toMatchObject({
+    code: 2,
+    stdout: expect.stringContaining('"saved": true'),
+  })
+  await call(
+    "inspect",
+    "--id",
+    "demo",
+    "--element",
+    "left",
+    "--element",
+    "right",
+    "--change",
+    "change",
+  )
+  expect(calls.at(-1)?.arguments).toEqual({
+    id: "demo",
+    elementIds: ["left", "right"],
+    changeId: "change",
+  })
+  changeStatus = "unchanged"
+  missing = 1
+  await expect(call(...append)).rejects.toMatchObject({
     code: 2,
     stdout: expect.stringContaining('"verified": false'),
   })
