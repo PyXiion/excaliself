@@ -11,18 +11,17 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { McpServer } from "@modelcontextprotocol/server"
 import { and, eq } from "drizzle-orm"
-import type { SelectedFields } from "drizzle-orm/pg-core"
 import type { z } from "zod"
 import type { Db } from "@/db"
 import { drawings, folders, PRIVATE_SPACE, TEAM_SPACE } from "@/db/schema"
 import { userDisplayName } from "@/features/account/display-name"
+import type { SceneElement } from "@/features/collab/protocol"
 import { storedImages } from "@/features/collab/room-file-store"
-import { endTrashedRooms, rooms } from "@/features/collab/room-registry"
+import { endTrashedRooms } from "@/features/collab/room-registry"
 import {
   exceedsRoomLimits,
   MAX_ROOM_ELEMENTS,
   MAX_ROOM_SCENE_BYTES,
-  roomElements,
 } from "@/features/collab/room-session"
 import {
   parseStoredObject,
@@ -67,7 +66,6 @@ import {
   canUsePrivate,
   isSharedSpace,
   memberSpaces,
-  visibleLiveTo,
   visibleTo,
 } from "@/features/spaces/access"
 import { moveItemToSpace } from "@/features/spaces/move-live"
@@ -88,6 +86,7 @@ import { selectionSnapshot } from "./automation/selection"
 import { registerServiceTools } from "./automation/service-tools"
 import { registerBatchTools } from "./automation/tools"
 import { anchorForTool, anchorReader } from "./comments"
+import { drawingSnapshot, visibleDrawing } from "./drawing-snapshot"
 import { drawingsForSearch, pageOfDrawings } from "./drawings"
 import { exportImage } from "./export/image"
 import {
@@ -245,64 +244,35 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     ReturnType<typeof pageOfDrawings>
   >["list"][number]
 
-  /** A drawing the member can see and that is not trashed. */
-  const selectDrawing = async <T extends SelectedFields>(
-    id: string,
-    fields: T,
-  ) => {
-    const [drawing] = await db
-      .select(fields)
-      .from(drawings)
-      .where(and(eq(drawings.id, id), visibleLiveTo(drawings, member)))
-    // Same answer for a missing drawing and one the member can't see.
-    if (!drawing) {
-      throw new ToolRefused(
-        "No drawing has that id. Find one with list_drawings or search_drawings.",
-      )
-    }
-    return drawing
-  }
+  const missingDrawing =
+    "No drawing has that id. Find one with list_drawings or search_drawings."
 
   type FoundDrawing = Pick<
     typeof drawings.$inferSelect,
     "name" | "data" | "space" | "folderId" | "updatedAt"
   > & {
     openThreads?: number
-    live: Awaited<ReturnType<typeof roomElements>>
+    live: SceneElement[] | null
   }
 
-  /** Check visibility on both sides of the Room wait. A commit on a drawing
-   * with no browsers can finish and reap its temporary Room during the wait.
-   * Read stored data only afterwards, so that fallback sees the commit. */
   const findDrawing = async (
     id: string,
     { includeOpenThreads = false, needsLibrary = false } = {},
   ): Promise<FoundDrawing> => {
-    const { space } = await selectDrawing(id, { space: drawings.space })
-    const live = await roomElements(rooms, id)
-    const [drawing] = await db
-      .select({
-        name: drawings.name,
-        data: drawings.data,
-        space: drawings.space,
-        folderId: drawings.folderId,
-        updatedAt: drawings.updatedAt,
-        ...(includeOpenThreads && { openThreads: openThreadCount(id) }),
-      })
-      .from(drawings)
-      .where(
-        and(
-          eq(drawings.id, id),
-          eq(drawings.space, space),
-          visibleLiveTo(drawings, member),
-        ),
-      )
-    if (!drawing) {
+    const snapshot = await drawingSnapshot(db, member, id, {
+      name: drawings.name,
+      data: drawings.data,
+      folderId: drawings.folderId,
+      updatedAt: drawings.updatedAt,
+      ...(includeOpenThreads && { openThreads: openThreadCount(id) }),
+    })
+    if (snapshot.status === "missing") throw new ToolRefused(missingDrawing)
+    if (snapshot.status === "unavailable") {
       // Preserve the specific refusal when both permissions were lost.
       if (needsLibrary) await requireLibrary()
       throw new ToolRefused("Drawing not found")
     }
-    return { ...drawing, live }
+    return { ...snapshot.drawing, space: snapshot.space, live: snapshot.live }
   }
 
   const currentElements = ({ live, data }: FoundDrawing) => {
@@ -1231,10 +1201,11 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
         })
       // toSpace only ever previews; its own Space is refused, not moved within.
       if (destination !== undefined) {
-        const drawing = await selectDrawing(id, {
-          name: drawings.name,
-          space: drawings.space,
-        })
+        const [drawing] = await db
+          .select({ name: drawings.name, space: drawings.space })
+          .from(drawings)
+          .where(visibleDrawing(member, id))
+        if (!drawing) throw new ToolRefused(missingDrawing)
         return previewSpaceMove({ ...item, ...drawing }, destination, folderId)
       }
       try {

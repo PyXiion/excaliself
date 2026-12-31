@@ -378,6 +378,9 @@ async function callDuringChange(
   }
 }
 
+const moveWorkDocTo = (space: string) =>
+  db.update(drawings).set({ space }).where(eq(drawings.id, "work-doc"))
+
 test.each([
   ["list_comments", {}],
   ["add_comment", { body: "Hi" }],
@@ -387,14 +390,33 @@ test.each([
 ])(
   "%s is refused when the drawing leaves the limit during the Room wait",
   async (tool, args) => {
-    const moveTo = (space: string) =>
-      db.update(drawings).set({ space }).where(eq(drawings.id, "work-doc"))
     const result = await callDuringChange(limited, tool, args, () =>
-      moveTo("secret"),
+      moveWorkDocTo("secret"),
     )
-    await moveTo("work")
+    await moveWorkDocTo("work")
     expect(result.isError).toBe(true)
     expect(result.content[0].text).toBe("Drawing not found")
+  },
+)
+
+test.each([
+  ["read_drawing", "Drawing not found"],
+  ["inspect_drawing", "Drawing not found."],
+])(
+  "%s rejects a move during the Room wait even when both Spaces are visible",
+  async (tool, refusal) => {
+    const both = ["work", "secret"]
+    try {
+      const stale = await callDuringChange(both, tool, {}, () =>
+        moveWorkDocTo("secret"),
+      )
+      expect(stale.isError).toBe(true)
+      expect(stale.content[0].text).toBe(refusal)
+      const fresh = await call(db, both, tool, { id: "work-doc" })
+      expect(fresh.isError).not.toBe(true)
+    } finally {
+      await moveWorkDocTo("work")
+    }
   },
 )
 

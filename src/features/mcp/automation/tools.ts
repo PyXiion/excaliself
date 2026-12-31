@@ -1,13 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/server"
-import { and, eq, sql } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { z } from "zod"
 import type { Db } from "@/db"
 import { drawingFiles, drawings } from "@/db/schema"
-import { rooms } from "@/features/collab/room-registry"
-import { roomElements } from "@/features/collab/room-session"
 import { parseStoredScene } from "@/features/collab/scene-store"
 import { referencedFileIds } from "@/features/drawings/scene-write"
-import { visibleLiveTo } from "@/features/spaces/access"
+import { drawingSnapshot } from "../drawing-snapshot"
 import { summarizeScene } from "../summary"
 import { cursorId } from "../tool-definitions"
 import { ToolRefused } from "../tool-error"
@@ -37,25 +35,16 @@ export async function resultOf(run: () => Promise<unknown>) {
 }
 
 export async function readCurrent(db: Db, client: Client, id: string) {
-  const visible = and(eq(drawings.id, id), visibleLiveTo(drawings, client))
-  const [row] = await db
-    .select({ space: drawings.space })
-    .from(drawings)
-    .where(visible)
-  if (!row) throw new ToolRefused("Drawing not found.")
-  const live = await roomElements(rooms, id)
-  // A Room with no seats may have committed and been reaped during the wait.
-  // Recheck the Space and fetch the stored fallback after that wait.
-  const [drawing] = await db
-    .select({ data: drawings.data })
-    .from(drawings)
-    .where(and(visible, eq(drawings.space, row.space)))
-  if (!drawing) throw new ToolRefused("Drawing not found.")
+  const snapshot = await drawingSnapshot(db, client, id, {
+    data: drawings.data,
+  })
+  if (snapshot.status !== "ok") throw new ToolRefused("Drawing not found.")
+  const { drawing, live, space, inSpace } = snapshot
   const scene = parseStoredScene(drawing.data)
   if (!live && !scene.readable) throw new ToolRefused("Drawing is unreadable.")
   return {
-    visible,
-    space: row.space,
+    inSpace,
+    space,
     live: live !== null,
     elements: live ?? scene.elements,
     envelope: scene.envelope,
@@ -70,7 +59,7 @@ export async function inspectDrawing(
   elementIds?: string[],
   changeId?: string,
 ) {
-  const { visible, space, live, elements } = await readCurrent(db, client, id)
+  const { inSpace, space, live, elements } = await readCurrent(db, client, id)
   const scope = elementIds && selectionSnapshot(id, elements, elementIds)
   if (elementIds && !scope)
     throw new ToolRefused(
@@ -94,7 +83,7 @@ export async function inspectDrawing(
     })
     .from(drawings)
     .leftJoin(drawingFiles, eq(drawings.id, drawingFiles.drawingId))
-    .where(and(visible, eq(drawings.space, space)))
+    .where(inSpace)
   if (!available.length) throw new ToolRefused("Drawing not found.")
   showAgent(
     client,
