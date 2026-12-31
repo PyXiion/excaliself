@@ -668,16 +668,21 @@ worker's reads, previews, appends, commits, rollbacks, inspections and exports. 
 credential. This only controls visual continuity. Use separate credentials
 for separate permissions, revocation and audit trails.
 
-The Room sends a temporary drawing-specific alias, an action and up to six
-points to present members. Preview uses positions from the existing scene.
-Edits highlight durable changes after Apply or service commit. A replay or
-conflict sends no edit event. Rendering renews the indicator on slow jobs.
-Between actual calls there is no feed of an agent's mouse or reasoning.
+The Room sends members a temporary drawing-specific alias, an action and
+up to six points. A preview uses existing positions. After **Apply** or a
+successful service write, points can carry the outline of a saved object.
+The cue contains no object IDs, text or image bytes. A replay or conflict
+sends no edit event. Rendering renews the indicator on slow jobs. Between
+calls there is no feed of an agent's mouse or reasoning.
 
-Up to six pointers follow pan and zoom. A marker at the edge indicates an
-off-screen target. Reduced motion uses a stationary badge. The indicators
-fade when idle. Guests receive no cues. Neither cursors nor worker IDs enter
-the drawing, exported files, history or participant roster.
+New shapes briefly sparkle, connectors trace their path and edited text
+gets an underline. Large batches highlight a sample. Unsupported shapes
+still get a pointer. A check can move that pointer while a previous
+highlight finishes. Up to six pointers follow pan and zoom. An edge marker
+indicates an off-screen target. Reduced motion uses a stationary badge and
+a short static outline. All cues pass clicks through and disappear on idle.
+Guests receive no cues. The overlay never enters the drawing, exported
+files, history or participant roster. Reload an open tab after upgrading.
 
 ## Access for personal clients
 

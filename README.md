@@ -58,6 +58,8 @@ Keep `.env` with the database backup. Never commit or share it.
 - **Live cursors** show reading, focus, preview, commit, checks and export to
   members on a shared drawing. Use the same optional `cursorId` across a
   worker's calls. With `read_drawing`, pass `focusIds` for specific elements.
+  After a save, new shapes light up and changed text gets a brief underline.
+  These cues follow the camera, respect reduced motion and stay out of exports.
 - **Editable briefs** arrange headings, highlights, notes and steps into
   native groups. Send `brief` to preview, create, append or batch import.
   See the [MCP examples](landing/src/content/docs/mcp.md#editable-briefs).
