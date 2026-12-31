@@ -1,14 +1,16 @@
 // The MCP endpoint (Streamable HTTP) a member's AI client connects to.
 //
 // Auth is a bearer token only, never the session cookie: another site can
-// make a browser send the cookie, but it can't know a token. That is also
-// why no Origin check is needed. The token is a static access token from
+// make a browser send the cookie, but it can't know a token. Service
+// credentials also require a trusted Origin when one was sent.
+// The token is a static access token from
 // Settings, or an OAuth access token (features/oauth). The 401 points OAuth
 // clients at the discovery metadata.
 
 import { createMcpHandler } from "@modelcontextprotocol/server"
 import { createFileRoute } from "@tanstack/react-router"
 import { db } from "@/db"
+import { env } from "@/env"
 import { memberForToken } from "@/features/access-tokens/tokens"
 import { createMcpServer, type Member } from "@/features/mcp/tools"
 import {
@@ -53,7 +55,15 @@ export async function mcpHandler(request: Request): Promise<Response> {
     .get("authorization")
     ?.match(/^Bearer\s+(\S+)$/i)?.[1]
   if (!token) return unauthorized(origin, false)
-  const staticMember = await memberForToken(db, token)
+  const staticMember = await memberForToken(db, token, env.MCP_SERVICE_TOKENS)
+  const source = request.headers.get("origin")
+  if (
+    staticMember?.serviceRole &&
+    source !== null &&
+    source !== origin &&
+    !env.TRUSTED_ORIGINS.includes(source)
+  )
+    return new Response("Forbidden", { status: 403 })
   const member = staticMember ?? (await memberForOAuthToken(db, token))
   if (!member) return unauthorized(origin, true)
 

@@ -146,6 +146,8 @@ export const accessTokens = pgTable(
     start: text("start").notNull(),
     // The Spaces it is limited to, "private" included. Null: all the member's.
     spaceIds: jsonb("spaceIds").$type<string[]>(),
+    serviceRole: text("serviceRole", { enum: ["import", "edit"] }),
+    expiresAt: timestamp("expiresAt"),
     lastUsedAt: timestamp("lastUsedAt"),
     createdAt: timestamp("createdAt")
       .notNull()
@@ -153,6 +155,16 @@ export const accessTokens = pgTable(
   },
   (table) => ({
     byUser: index("access_tokens_user").on(table.userId),
+    serviceScope: check(
+      "service_scope",
+      sql`
+      (${table.serviceRole} is null and ${table.expiresAt} is null) or (
+        ${table.serviceRole} is not null and ${table.serviceRole} in ('import','edit')
+        and ${table.expiresAt} is not null and ${table.spaceIds} is not null
+        and jsonb_typeof(${table.spaceIds}) = 'array' and jsonb_array_length(${table.spaceIds}) = 1
+        and jsonb_typeof(${table.spaceIds}->0) = 'string' and ${table.spaceIds}->>0 not in ('', 'private')
+      )`,
+    ),
   }),
 )
 

@@ -3,13 +3,28 @@
 // route can use it without the server-function wrappers.
 
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { and, desc, eq } from "drizzle-orm"
+import { and, desc, eq, gt } from "drizzle-orm"
 import type { Db } from "@/db"
-import { accessTokens, users } from "@/db/schema"
+import { accessTokens, PRIVATE_SPACE, users } from "@/db/schema"
+import type { Tx } from "@/features/folders/tree-lock"
+import { requireSpaceEditor } from "@/features/spaces/access"
 import { noteUse } from "./last-used"
 
 // Marks the string as an Excaliself token, for people and secret scanners.
 const PREFIX = "exs_"
+// Deliberately not a personal-token prefix. Even an older server cannot
+// mistake a service credential for an unrestricted personal client.
+const SERVICE_PREFIX = "exsa_"
+export type ServiceRole = NonNullable<
+  typeof accessTokens.$inferSelect.serviceRole
+>
+export type ServiceClient = {
+  id: string
+  client: string
+  credentialId: string
+  spaceIds: [string]
+  serviceRole: ServiceRole
+}
 
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex")
@@ -20,14 +35,28 @@ export async function createAccessToken(
   userId: string,
   { name, spaceIds }: { name: string; spaceIds: string[] | null },
 ) {
-  const token = `${PREFIX}${randomBytes(32).toString("base64url")}`
+  return issue(db, userId, name, spaceIds, null, null)
+}
+
+async function issue(
+  db: Pick<Db, "insert">,
+  userId: string,
+  name: string,
+  spaceIds: string[] | null,
+  serviceRole: ServiceRole | null,
+  expiresAt: Date | null,
+) {
+  const prefix = serviceRole ? SERVICE_PREFIX : PREFIX
+  const token = `${prefix}${randomBytes(32).toString("base64url")}`
   const id = randomUUID()
   await db.insert(accessTokens).values({
     id,
     userId,
     name,
     tokenHash: hashToken(token),
-    start: token.slice(0, PREFIX.length + 4),
+    start: token.slice(0, prefix.length + 4),
+    serviceRole,
+    expiresAt,
     spaceIds,
     createdAt: new Date(),
   })
@@ -40,6 +69,8 @@ export function listAccessTokens(db: Db, userId: string) {
       id: accessTokens.id,
       name: accessTokens.name,
       start: accessTokens.start,
+      serviceRole: accessTokens.serviceRole,
+      expiresAt: accessTokens.expiresAt,
       spaceIds: accessTokens.spaceIds,
       lastUsedAt: accessTokens.lastUsedAt,
       createdAt: accessTokens.createdAt,
@@ -59,11 +90,19 @@ export async function revokeAccessToken(db: Db, userId: string, id: string) {
 }
 
 /** The member a token acts as, `client` being the token's name. Null when unknown or revoked. */
-export async function memberForToken(db: Db, token: string) {
-  if (!token.startsWith(PREFIX)) return null
+export async function memberForToken(
+  db: Db,
+  token: string,
+  servicesEnabled = false,
+) {
+  const service = token.startsWith(SERVICE_PREFIX)
+  if (service ? !servicesEnabled : !token.startsWith(PREFIX)) return null
   const [row] = await db
     .select({
       tokenId: accessTokens.id,
+      role: users.role,
+      serviceRole: accessTokens.serviceRole,
+      expiresAt: accessTokens.expiresAt,
       lastUsedAt: accessTokens.lastUsedAt,
       member: {
         id: users.id,
@@ -77,11 +116,78 @@ export async function memberForToken(db: Db, token: string) {
     .innerJoin(users, eq(users.id, accessTokens.userId))
     .where(eq(accessTokens.tokenHash, hashToken(token)))
   if (!row) return null
+  if (service) {
+    if (
+      row.role !== "admin" ||
+      (row.serviceRole !== "edit" && row.serviceRole !== "import") ||
+      !row.expiresAt ||
+      row.expiresAt.getTime() <= Date.now() ||
+      row.member.spaceIds?.length !== 1 ||
+      !row.member.spaceIds[0] ||
+      row.member.spaceIds[0] === PRIVATE_SPACE
+    )
+      return null
+  } else if (row.serviceRole !== null || row.expiresAt !== null) return null
   noteUse(row.tokenId, row.lastUsedAt, (lastUsedAt) =>
     db
       .update(accessTokens)
       .set({ lastUsedAt })
       .where(eq(accessTokens.id, row.tokenId)),
   )
-  return { ...row.member, credentialId: row.tokenId }
+  return {
+    ...row.member,
+    credentialId: row.tokenId,
+    serviceRole: row.serviceRole,
+  }
+}
+
+/** Only an admin can explicitly opt one credential into direct changes.
+ * Recheck against the actual database even after the route's admin check. */
+export async function issueServiceToken(
+  db: Db,
+  userId: string,
+  input: { name: string; space: string; role: ServiceRole; days: 1 | 7 | 30 },
+  enabled: boolean,
+) {
+  if (!enabled || input.space === PRIVATE_SPACE)
+    throw new Error("Service access unavailable")
+  return db.transaction(async (tx) => {
+    const [admin] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.role, "admin")))
+      .for("share")
+    if (!admin) throw new Error("Service access unavailable")
+    await requireSpaceEditor(tx, userId, input.space)
+    return issue(
+      tx,
+      userId,
+      input.name,
+      [input.space],
+      input.role,
+      new Date(Date.now() + input.days * 86_400_000),
+    )
+  })
+}
+
+/** Check again after any wait on a Room or folder lock. A concurrent
+ * revocation or demotion serializes with this transaction. */
+export async function serviceGrantActive(tx: Tx, client: ServiceClient) {
+  const [grant] = await tx
+    .select({ spaceIds: accessTokens.spaceIds })
+    .from(accessTokens)
+    .innerJoin(users, eq(users.id, accessTokens.userId))
+    .where(
+      and(
+        eq(users.id, client.id),
+        eq(users.role, "admin"),
+        eq(accessTokens.id, client.credentialId),
+        eq(accessTokens.serviceRole, client.serviceRole),
+        gt(accessTokens.expiresAt, new Date()),
+      ),
+    )
+    .for("share")
+  return (
+    grant?.spaceIds?.length === 1 && grant.spaceIds[0] === client.spaceIds[0]
+  )
 }

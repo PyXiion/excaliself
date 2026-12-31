@@ -3,6 +3,10 @@ import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm"
 import { z } from "zod"
 import type { Db } from "@/db"
 import { automationRequests, drawingChanges, drawings } from "@/db/schema"
+import type {
+  ServiceClient,
+  ServiceRole,
+} from "@/features/access-tokens/tokens"
 import type { SceneElement } from "@/features/collab/protocol"
 import { referencedFileIds } from "@/features/drawings/scene-write"
 import type { Tx } from "@/features/folders/tree-lock"
@@ -15,6 +19,26 @@ export type Client = {
   spaceIds: string[] | null
   client: string
   credentialId?: string
+  serviceRole?: ServiceRole | null
+}
+
+/** Keep the credential's scope on every query, including an admin issuer. */
+export function asService(client: Client): ServiceClient | null {
+  if (!client.serviceRole) return null
+  if (
+    !client.credentialId ||
+    client.spaceIds?.length !== 1 ||
+    !client.spaceIds[0] ||
+    client.spaceIds[0] === "private"
+  )
+    throw new ToolRefused("Invalid service scope.")
+  return {
+    id: client.id,
+    client: client.client,
+    credentialId: client.credentialId,
+    serviceRole: client.serviceRole,
+    spaceIds: [client.spaceIds[0]],
+  }
 }
 
 export const key = z

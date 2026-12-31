@@ -15,6 +15,20 @@ afterEach(() => {
   vi.resetModules()
 })
 
+test.each([
+  ["", "", false],
+  ["true", "true", false],
+  ["true", "", true],
+] as const)(
+  "service tokens require opt-in (%s) outside previews (%s)",
+  async (flag, preview, enabled) => {
+    vi.stubEnv("PREVIEW_MODE", preview)
+    vi.stubEnv("MCP_STDIO", "")
+    vi.stubEnv("MCP_SERVICE_TOKENS", flag)
+    expect((await import("./env")).env.MCP_SERVICE_TOKENS).toBe(enabled)
+  },
+)
+
 // stdio has no sign-in, so it must never reach a real database.
 test("MCP_STDIO refuses to start without preview mode", async () => {
   vi.stubEnv("PREVIEW_MODE", "")

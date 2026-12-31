@@ -3,13 +3,16 @@
 import { createServerFn } from "@tanstack/react-start"
 import { z } from "zod"
 import { db } from "@/db"
+import { env } from "@/env"
 import {
   clientSpacesSchema,
   requireOwnSpaces,
 } from "@/features/spaces/client-spaces"
+import { adminMiddleware } from "@/middleware/admin"
 import { authMiddleware } from "@/middleware/auth"
 import {
   createAccessToken,
+  issueServiceToken,
   listAccessTokens,
   revokeAccessToken,
 } from "./tokens"
@@ -33,6 +36,27 @@ export const createToken = createServerFn({ method: "POST" })
     await requireOwnSpaces(db, userId, data.spaceIds)
     return createAccessToken(db, userId, data)
   })
+
+// Separate from the personal token form. Neither a checkbox in a client nor
+// a field on an ordinary token request can upgrade an existing credential.
+export const createServiceToken = createServerFn({ method: "POST" })
+  .middleware([adminMiddleware])
+  .validator(
+    z.strictObject({
+      name: z.string().trim().min(1).max(100),
+      space: z.string().min(1).max(200),
+      role: z.enum(["import", "edit"]),
+      days: z.literal([1, 7, 30]),
+    }),
+  )
+  .handler(({ data, context }) =>
+    issueServiceToken(
+      db,
+      context.session.user.id,
+      data,
+      env.MCP_SERVICE_TOKENS,
+    ),
+  )
 
 export const revokeToken = createServerFn({ method: "POST" })
   .middleware([authMiddleware])

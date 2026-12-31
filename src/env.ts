@@ -64,6 +64,9 @@ export const env = createEnv({
       ),
     ),
     PREVIEW_MODE: flag(),
+    // Direct writes require a separate, expiring, single-space credential.
+    // A preview's publicly accessible admin can never enable this mode.
+    MCP_SERVICE_TOKENS: flag().transform((enabled) => enabled && !previewMode),
     // Comma-separated host patterns a preview answers on, e.g.
     // "*.draw.example.com". Auth refuses any other host.
     PREVIEW_HOSTS: list(),

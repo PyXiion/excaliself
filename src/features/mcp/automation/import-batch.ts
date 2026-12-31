@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { Db } from "@/db"
+import { serviceGrantActive } from "@/features/access-tokens/tokens"
 import {
   MAX_ROOM_ELEMENTS,
   MAX_ROOM_SCENE_BYTES,
@@ -18,6 +19,7 @@ import { parseImportedScene } from "../scene/import"
 import { SceneInputError } from "../scene/skeleton"
 import { ToolRefused } from "../tool-error"
 import {
+  asService,
   type Client,
   describeScene,
   identifier,
@@ -155,6 +157,9 @@ export async function importBatch(db: Db, client: Client, input: Batch) {
       throw new ToolRefused(
         "Destination unavailable. Check the Space ID, folder and edit permission.",
       )
+    const service = asService(client)
+    if (service && !(await serviceGrantActive(tx, service)))
+      throw new ToolRefused("Service access ended.")
     if (dryRun)
       return {
         saved: false,

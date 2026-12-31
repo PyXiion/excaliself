@@ -3,6 +3,7 @@
 // service token, or the same-origin Settings form.
 import { createFileRoute } from "@tanstack/react-router"
 import { db } from "@/db"
+import { env } from "@/env"
 import { memberForToken } from "@/features/access-tokens/tokens"
 import {
   batchInput,
@@ -27,7 +28,7 @@ async function uploadClient(request: Request): Promise<Client | null> {
   const header = request.headers.get("authorization")
   if (header !== null) {
     const bearer = header.match(/^Bearer\s+(\S+)$/i)?.[1]
-    return bearer ? memberForToken(db, bearer) : null
+    return bearer ? memberForToken(db, bearer, env.MCP_SERVICE_TOKENS) : null
   }
   if (request.headers.get("x-excaliself-import") !== "settings") return null
   const session = await getRequestSession()
