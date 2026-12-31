@@ -46,8 +46,15 @@ Keep `.env` with the database backup. Never commit or share it.
   select **Settings → AI assistants → Automatic edits** beside one of their
   own connections. Check the callback host, select an authorized shared space
   and a duration, then choose **Enable automatic edits**. The client must
-  refresh its OAuth token and tool list. Look for `commit_drawing_edit`.
-  **Disconnect** ends access. The host chat can still require consent.
+  refresh its OAuth token and tool list. Look for `commit_drawing_edit` and
+  `append_drawing`. **Disconnect** ends access. The host chat can still
+  require consent.
+- **Parallel editing** lets authorized services write without a PNG preview.
+  Use `append_drawing` to add an independent block below the latest content.
+  To update existing objects, inspect their IDs and pass `selectionRevision`
+  as `baseRevision` to `commit_drawing_edit` for exactly those IDs. Mixed edits
+  and removals require the full drawing revision. Keep the receipt for
+  [verification and rollback](landing/src/content/docs/mcp.md#parallel-service-edits).
 - **Live cursors** show reading, focus, preview, commit, checks and export to
   members on a shared drawing. Use the same optional `cursorId` across a
   worker's calls. With `read_drawing`, pass `focusIds` for specific elements.
@@ -56,10 +63,15 @@ Keep `.env` with the database backup. Never commit or share it.
   See the [MCP examples](landing/src/content/docs/mcp.md#editable-briefs).
 - **CLI** requires Node 22.18+ and no dependency install. Run
   `node scripts/boards.mjs --help`. Use an HTTPS origin outside loopback.
-  Import, commit and rollback reread each drawing and check its revision and
-  referenced images. The CLI never accepts or simulates a member's approval.
+  Import, append, commit and rollback reread each drawing and check the
+  result and its images. To verify a receipt after concurrent edits, use
+  `inspect --id ID --change CHANGE_ID`. The CLI never accepts or simulates
+  a member's approval.
 
-For an existing instance, back up PostgreSQL first. Use one app process.
+For an existing instance, back up PostgreSQL first. Run one app replica.
+Migration `0030_selection_receipts` adds two nullable columns to the change
+log at startup. Rebuild from the checkout containing that migration, then
+refresh the MCP tool list in each client.
 Configure the public `BASE_URL`, TLS, a WebSocket-capable reverse proxy and
 a 32 MiB request allowance for `/api/import-batch`. With a configured `.env`
 the source deployment command is

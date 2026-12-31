@@ -269,7 +269,8 @@ out of the box with the MCP connection. It needs no extra software or API key.
 
 Previews save nothing and never ask you to approve a draft. Your client
 decides whether to use the tools. You still choose **Apply** or **Discard**
-on the final proposal.
+on the final proposal. An admin can separately authorize a
+[service to write directly](#parallel-service-edits) in the PyXiion fork.
 
 The server renders the PNG in memory with the same renderer as
 `export_drawing`. You can leave the drawing closed. A client with image
@@ -469,18 +470,20 @@ the other members of that Space.
 
 - `import_batch` creates new drawings in one transaction. Pass an exact
   `space` ID, optional `folderId`, an `idempotencyKey` and `drawings`.
-  Each item has a `name` and a `scene` (.excalidraw JSON text or object),
-  `gallery`, or both. Run with `dryRun: true` first. Then send the same
-  input with `dryRun: false`. Any missing referenced file fails the batch.
+  Each item has a `name` and one or more of `scene` (.excalidraw JSON text
+  or object), `brief` and `gallery`. Run with `dryRun: true` first. Then send
+  the same input with `dryRun: false`. Any missing referenced file fails the batch.
 - A gallery is an object with `images` (1–128 objects with `dataUrl` and
   optional `caption`), optional `columns` (1–12) and optional `x`, `y`.
   Omitting coordinates places it below the content. This same field works
-  in `preview_drawing_edit`, `edit_drawing` and `commit_drawing_edit`.
+  in `preview_drawing_edit`, `edit_drawing`, `commit_drawing_edit` and
+  `append_drawing`.
 - `inspect_drawing` returns the current element revision including live
   changes, element and distinct image counts, bytes and missing image IDs.
-  Compare these to the receipt, then check `export_drawing` visually.
-  `drawing_history` returns recent import, edit and rollback metadata. Ordinary
-  canvas edits change the revision and do not appear as service entries.
+  Compare these to the receipt. For a visual check use `export_drawing`.
+  `drawing_history` returns recent import, edit and rollback metadata.
+  Appends appear as edits. Ordinary canvas edits change the revision and do
+  not appear as service entries.
 - Keep MCP requests under 4 MiB. The Settings form and `scripts/boards.mjs`
   use `POST /api/import-batch` for up to 32 MiB of encoded JSON. That route
   accepts a personal or service bearer token, or the same-origin Settings
@@ -489,25 +492,108 @@ the other members of that Space.
 Service access is disabled by default and in preview mode. An administrator
 can set `MCP_SERVICE_TOKENS=true`, recreate the app container and issue a
 separate expiring credential under **Settings → AI assistants → New service
-token**. A service can read and export the drawings and import new drawings
-in one shared Space. The edit role adds the following capabilities.
-
-1. Call `preview_drawing_edit` for a PNG and `baseRevision`. Inspect issues.
-2. Call `commit_drawing_edit` with the same edits, that revision, a short
-   `summary` and a fresh `idempotencyKey`. This writes immediately. It accepts
-   native diagram operations and pictures. Raw scene replacement, new HTML
-   embeds and library placements are outside the service edit scope.
-3. To undo the latest unchanged service edit, call `rollback_drawing_edit`
-   with `id`, the edit's `changeId`, its resulting revision as `baseRevision`,
-   a new key and a summary. Inspect and export again. To remove imported
-   drawings, a member uses Trash.
-
-After a timeout, retry an import, commit or rollback with the same payload,
-key and credential. A repeated key with a different payload is refused.
-On `REVISION_CONFLICT`, reread and replan before writing. A replay returns
-the original receipt, which may differ from the current drawing.
+token**. A service can read and export drawings and import new ones in
+one shared Space. Only the edit role can change existing drawings.
 Service clients cannot propose or approve member edits, move or trash
 drawings, change access, manage comments or write to the Team library.
+
+### Parallel service edits
+
+With the edit role, writes take effect immediately. Each write to an
+existing drawing needs its `id`, a short `summary` and a fresh
+`idempotencyKey`. A PNG preview is optional. Keep one app replica so every
+writer uses the same live Room.
+
+**Add an independent block.** Call `append_drawing` with `add`, `brief`,
+`images`, `gallery` or a combination. The server places the block below the
+latest content. Coordinates are local to the block. Arrows can connect
+shapes created together in that request. An append cannot reference,
+change or remove existing objects. It needs no `baseRevision`. Two workers
+can append independently without choosing canvas positions.
+
+For example, replace `DRAWING_ID` with the ID of a visitor map and send
+this request to `append_drawing`. Save the shape ID from `createdIds`.
+
+```json
+{
+  "id": "DRAWING_ID",
+  "add": [{"type": "rectangle", "label": "Entrance", "width": 240}],
+  "summary": "Add an entrance to the visitor map",
+  "idempotencyKey": "visitor-map-add-01"
+}
+```
+
+**Change specific objects.** Call `inspect_drawing` with `elementIds`
+(1–500 distinct IDs) for a compact summary of the targets and their
+dependencies. Alternatively, use `read_drawing` with `focusIds` (up to six
+IDs) for the full summary. Both return `selectionRevision` to an edit service.
+Pass it unchanged as `baseRevision` to `commit_drawing_edit`. Include only
+`change` entries for exactly those IDs. A change elsewhere on the board can
+proceed independently. A change to a target, its bound label or an attached
+arrow can invalidate the selection.
+
+To rename the entrance, pass the saved shape ID to `inspect_drawing`.
+
+```json
+{"id": "DRAWING_ID", "elementIds": ["SHAPE_ID"]}
+```
+
+In the commit, replace the placeholders with the same IDs and the entire
+`selectionRevision` value, including its `selection:` prefix.
+
+```json
+{
+  "id": "DRAWING_ID",
+  "baseRevision": "SELECTION_REVISION",
+  "change": [{"id": "SHAPE_ID", "label": "Visitor entrance"}],
+  "summary": "Rename the entrance on the visitor map",
+  "idempotencyKey": "visitor-map-entrance-01"
+}
+```
+
+**Position additions, remove objects or combine operations.** Use the
+full `revision` from `read_drawing` or `inspect_drawing` as `baseRevision`
+for `commit_drawing_edit`. For a layout check, `preview_drawing_edit`
+returns a PNG, issues and the full `baseRevision`. For a change-only edit,
+the preview can also return `selectionRevision`. Any intervening scene
+edit invalidates the full revision. The service accepts native diagram
+edits and pictures. It cannot replace a raw scene or add HTML embeds or
+library placements. Use the editor to move or resize an endpoint of an
+elbow arrow so it can reroute the arrow while preserving fixed segments.
+
+**Verify the result.** Save the receipt, including its `changeId` and full
+resulting `revision`. Pass the drawing `id` and `changeId` to `inspect_drawing`.
+The returned `changeStatus` is `current` if the full revision matches. After
+other edits, `unchanged` means the affected objects and dependencies still
+match, `changed` means they differ and `unverified` means the server no
+longer has enough information to tell. Inspect the objects before deciding
+whether to edit again.
+
+Writes that create addressable objects return their native `createdIds`.
+Use those IDs as `elementIds` in `inspect_drawing`. Edit a bound label through
+its parent. Check `missingImages` and use `export_drawing` for a visual review.
+
+| Result | Next step |
+| --- | --- |
+| Timeout or `DRAWING_BUSY` | Wait briefly and repeat the identical request with the same key and credential. A replay returns the original receipt, including any `createdIds`. |
+| `REVISION_CONFLICT` | Reread the affected objects and replan. Review intervening changes before using a new revision. |
+| `KEY_REUSED` | A different request already used this key. Check the original receipt and use a fresh key for a new operation. |
+
+### Undo a service edit
+
+Call `rollback_drawing_edit` with the drawing `id`, the original receipt's
+`changeId` and its full resulting `revision` as `baseRevision`, plus a new
+key and summary. Use the original revision even after another worker has
+changed the drawing. A selection revision is never valid for rollback.
+
+The same credential can undo an eligible append or selection-only edit
+after unrelated edits if its objects and dependencies are still unchanged.
+The drawing retains up to 16 of these protected inverses. Each must fit
+within 64 KiB, cover at most 1,024 changed IDs and contain no file bytes.
+Other service edits can be undone
+only while their resulting revision is still current. A successful rollback
+consumes the saved inverse. Inspect again after rollback. Only a member
+can remove an imported drawing using Trash.
 
 ### Automatic edits for a connected OAuth assistant
 
@@ -521,7 +607,8 @@ other connection keeps its original permissions.
 
 The old access token stops working. The OAuth client must refresh it and
 reload its tool list. Verify that `list_spaces` returns the chosen Space and
-`commit_drawing_edit` is available. A new sign-in creates an ordinary grant.
+`commit_drawing_edit` and `append_drawing` are available. A new sign-in
+creates an ordinary grant.
 If the client cannot refresh, a separate service token works in clients that
 support an Authorization header. Never paste a secret into chat. Excaliself
 cannot change the host client's policies about approving tool calls.
@@ -532,9 +619,10 @@ access for as long as that condition holds. Disconnect to revoke permanently.
 
 ### Editable briefs
 
-Pass this object to `preview_drawing`. Use the same `brief` in
-`create_drawing` with a drawing name, in a named `import_batch` item, or
-in a drawing edit. Omit coordinates to append below the other content.
+With a personal connection, pass this object to `preview_drawing` and then
+use the same `brief` in `create_drawing` with a drawing name. A service can
+use `brief` in a named `import_batch` item or, with the edit role, send it to
+`append_drawing` with the drawing ID, summary and key.
 An edit adds a page. To revise one, read its element IDs and send changes
 to those IDs.
 
@@ -564,8 +652,8 @@ to those IDs.
 Each section and the header are separate native groups. Choose `ocean`
 or `paper`, 1–3 columns, 1–12 sections and 1–6 items per section. A section
 can use `notes` or `steps`. A gallery of three pictures per column aligns
-with the page. Preview, check the PNG, and follow the normal approval or
-scoped service path. Briefs do not grant extra tools.
+with the page. Personal edits still need **Apply**. An edit service can
+optionally preview the layout. Briefs do not grant extra tools.
 
 ### Agent cursors on shared drawings
 
@@ -575,7 +663,7 @@ pass `focusIds` containing up to six visible element IDs in order. For a
 single HTML screen use `embedId`. The server resolves all coordinates.
 
 For workers on one connection, keep a short distinct `cursorId` on each
-worker's reads, previews, commits, rollbacks, inspections and exports. Use
+worker's reads, previews, appends, commits, rollbacks, inspections and exports. Use
 1–32 letters, digits, hyphens or underscores. Omit it for one worker per
 credential. This only controls visual continuity. Use separate credentials
 for separate permissions, revocation and audit trails.
