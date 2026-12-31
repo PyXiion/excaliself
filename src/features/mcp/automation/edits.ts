@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { generateNKeysBetween } from "@excalidraw/fractional-indexing"
 import { and, eq, inArray, isNull } from "drizzle-orm"
-import { z } from "zod"
 import type { Db } from "@/db"
 import { drawingFiles, drawings, PRIVATE_SPACE } from "@/db/schema"
 import {
@@ -15,176 +13,102 @@ import {
   type RoomFile,
 } from "@/features/collab/room-files"
 import { rooms } from "@/features/collab/room-registry"
-import {
-  commitRoomChange,
-  exceedsRoomLimits,
-} from "@/features/collab/room-session"
+import { commitRoomChange } from "@/features/collab/room-session"
 import {
   parseStoredObject,
   toRoomElements,
 } from "@/features/collab/scene-store"
-import { withEdit } from "@/features/drawing-edits/apply"
 import { dataUrlToBytes } from "@/features/drawings/file-bytes"
 import { sceneText } from "@/features/drawings/search"
 import type { Tx } from "@/features/folders/tree-lock"
 import { notifySpaces } from "@/features/list-updates/notify"
 import { LISTS_CHANGED } from "@/features/list-updates/protocol"
 import { editableBy } from "@/features/spaces/access"
-import { elementChange, planEdit } from "../scene/edit"
-import { planPictures } from "../scene/gallery"
-import { MAX_ELEMENTS, SceneInputError } from "../scene/skeleton"
-import { cursorId, editInput } from "../tool-definitions"
 import { ToolRefused } from "../tool-error"
-import { activityFor, editKind } from "./activity"
-import { placeAppend } from "./append"
+import { activityFor } from "./activity"
+import type { ServiceWrite } from "./edit-input"
+import { planCommit } from "./edit-plan"
 import {
   conflict,
   describeScene,
-  identifier,
-  key,
   recordChange,
   requestFor,
   reserve,
-  revisionSchema,
   sceneRevision,
 } from "./receipts"
-import { selectionRevisionSchema, selectionSnapshot } from "./selection"
 import { makeUndo, reverse } from "./undo"
 
-// An edit service can make ordinary diagram changes and place images. It
-// cannot submit raw scenes, add HTML, change button targets or use the library.
-export const serviceEditInput = z.strictObject({
-  id: identifier,
-  cursorId,
-  brief: editInput.shape.brief,
-  add: editInput.shape.add,
-  images: editInput.shape.images,
-  gallery: editInput.shape.gallery,
-  change: z
-    .array(elementChange.omit({ html: true, links: true }).strict())
-    .max(MAX_ELEMENTS)
-    .default([]),
-  remove: editInput.shape.remove,
-})
+export {
+  appendInput,
+  commitInput,
+  rollbackInput,
+  serviceEditInput,
+} from "./edit-input"
+export { changeTargets, planServiceEdit } from "./edit-plan"
 
-const writeFields = {
-  summary: identifier
-    .trim()
-    .min(1)
-    .describe("Brief reason for the change. Appears in drawing_history."),
-  idempotencyKey: key,
-}
-export const commitInput = serviceEditInput.extend({
-  ...writeFields,
-  baseRevision: z
-    .union([revisionSchema, selectionRevisionSchema])
-    .describe(
-      "Whole drawing revision, or selectionRevision for a change-only edit targeting exactly the selected ids. Both are available without a preview.",
-    ),
-})
-export const appendInput = serviceEditInput
-  .omit({ change: true, remove: true })
-  .extend({
-    summary: writeFields.summary,
-    idempotencyKey: key,
-  })
-export const rollbackInput = z.strictObject({
-  id: identifier,
-  cursorId,
-  changeId: identifier.describe(
-    "The exact changeId of a service edit from its receipt or drawing_history.",
-  ),
-  ...writeFields,
-  baseRevision: revisionSchema.describe(
-    "Full revision returned by the edit being undone. Do not replace this with a later revision.",
-  ),
-})
-
-type Request =
-  | z.infer<typeof commitInput>
-  | z.infer<typeof rollbackInput>
-  | (z.infer<typeof appendInput> & { appendOnly: true })
-function atTop(current: SceneElement[], delta: SceneElement[]) {
-  const ids = new Set(current.map((el) => el.id))
-  const count = delta.filter((el) => !ids.has(el.id)).length
-  if (!count) return delta
-  // The same fractional indices as a live canvas. Never renumber unrelated
-  // elements: an unchanged version would give peers different layer orders.
-  const last = current.at(-1)?.index
-  if (current.length && typeof last !== "string")
-    throw new ToolRefused(
-      "Open and save this older drawing in the editor first.",
-    )
-  let keys: string[]
-  try {
-    keys = generateNKeysBetween(
-      typeof last === "string" ? last : null,
-      null,
-      count,
-    )
-  } catch {
-    throw new ToolRefused(
-      "This drawing's layer order needs repair in the editor.",
-    )
-  }
-  let i = 0
-  return delta.map((el) => (ids.has(el.id) ? el : { ...el, index: keys[i++] }))
+function checkedScene(data: string, current: SceneElement[]) {
+  const stored = parseStoredObject(data)
+  if (!stored) throw new ToolRefused("Drawing is unreadable.")
+  const { elements: raw, ...envelope } = stored
+  const persisted = toRoomElements(raw)
+  if (
+    raw !== undefined &&
+    (!Array.isArray(raw) || raw.length !== persisted.length)
+  )
+    throw new ToolRefused("Drawing is unreadable.")
+  // A client can narrow the precondition, never the Room/storage invariant.
+  const beforeRevision = sceneRevision(current)
+  if (sceneRevision(persisted) !== beforeRevision) throw conflict()
+  return { envelope, beforeRevision }
 }
 
-/** The preview and the transaction both run the existing edit and image planners. */
-export async function planServiceEdit(
-  db: Db,
-  current: SceneElement[],
-  input: z.infer<typeof serviceEditInput>,
-) {
-  const { id, add, change, remove, images, gallery } = input
-  const plan = planEdit(current, { add, change, remove, brief: input.brief })
-  const pictures =
-    images.length || gallery
-      ? planPictures(
-          images,
-          gallery,
-          await storedImages(db, id),
-          current,
-          withEdit(current, plan.elements),
-        )
-      : { elements: [], files: [], changes: [] }
-  const changes = atTop(current, [
-    ...pictures.elements.map((el) =>
-      el.type === "image" ? { ...el, status: "saved" } : el,
-    ),
-    ...plan.elements,
-  ])
-  if (!changes.length)
-    throw new SceneInputError(
-      "Provide add, change, remove, images, a brief or a gallery.",
-    )
-  const after = withEdit(current, changes)
-  if (exceedsRoomLimits(current, after))
-    throw new SceneInputError("This edit exceeds the drawing limit.")
-  return {
-    changes,
-    after,
-    files: pictures.files,
-    descriptions: [...pictures.changes, ...plan.changes],
-  }
-}
-
-async function planAppend(
+/** Prepare the delta and its journal entry together. A rollback consumes
+ * an existing inverse without recording a new one. */
+async function prepareWrite(
   tx: Tx,
+  client: ServiceClient,
+  input: ServiceWrite,
   current: SceneElement[],
-  input: z.infer<typeof appendInput>,
+  beforeRevision: string,
 ) {
-  const block = await planServiceEdit(tx, [], {
-    ...input,
-    change: [],
-    remove: [],
-  })
-  const changes = atTop(current, placeAppend(current, block.changes))
-  const after = withEdit(current, changes)
-  if (exceedsRoomLimits(current, after))
-    throw new SceneInputError("This append exceeds the drawing limit.")
-  return { changes, after, files: block.files }
+  const existingIds = new Set(current.map((el) => el.id))
+  if ("changeId" in input) {
+    const plan = await reverse(tx, client, current, input, beforeRevision)
+    return {
+      ...plan,
+      existingIds,
+      activityKind: "rollback" as const,
+      journal: {
+        rollbackOf: input.changeId,
+        createdIds: null,
+        undo: null,
+        undoRevision: null,
+      },
+    }
+  }
+
+  const plan = await planCommit(tx, current, input, beforeRevision, existingIds)
+  // Labels are changed through the parent. Return only addressable ids.
+  const createdIds = plan.changes
+    .filter((el) => !existingIds.has(el.id) && !el.containerId)
+    .map((el) => el.id)
+  const inverse = await makeUndo(
+    tx,
+    input.id,
+    current,
+    plan.changes,
+    plan.after,
+    plan.independentUndo,
+  )
+  return {
+    ...plan,
+    existingIds,
+    journal: {
+      rollbackOf: null,
+      createdIds: createdIds.length ? createdIds : null,
+      ...inverse,
+    },
+  }
 }
 
 /** The drawing row is already locked, as in saveRoomFile. Never overwrite
@@ -237,40 +161,12 @@ async function storeFiles(
   if (rows.length) await tx.insert(drawingFiles).values(rows)
 }
 
-export function changeTargets(input: z.infer<typeof serviceEditInput>) {
-  if (
-    !input.change.length ||
-    input.remove.length ||
-    input.add.length ||
-    input.images.length ||
-    input.brief ||
-    input.gallery
-  )
-    return null
-  return input.change.map((item) => item.id)
-}
-
-function checkedSelection(
-  current: SceneElement[],
-  input: z.infer<typeof commitInput>,
-) {
-  if (!input.baseRevision.startsWith("selection:")) return null
-  const ids = changeTargets(input)
-  if (!ids)
-    throw new ToolRefused(
-      "A selectionRevision requires change only. For mixed operations use the whole drawing revision.",
-    )
-  const scope = selectionSnapshot(input.id, current, ids)
-  if (scope?.revision !== input.baseRevision) throw conflict()
-  return scope.covered
-}
-
 /** Check both sides of the Room gate. A revocation, move, trash, stale
  * revision or failed insert rolls back the receipt, scene, files and log. */
 export async function writeServiceEdit(
   db: Db,
   client: ServiceClient,
-  input: Request,
+  input: ServiceWrite,
 ) {
   const { id, summary } = input
   const space = client.spaceIds[0]
@@ -287,9 +183,7 @@ export async function writeServiceEdit(
     .from(drawings)
     .where(visible)
   if (!found) throw new ToolRefused("Drawing not found.")
-  const rollback = "changeId" in input
-  const append = "appendOnly" in input
-  const kind = rollback ? "rollback" : "edit"
+  const kind = "changeId" in input ? "rollback" : "edit"
   // A retry can be picked up by another worker on this same connection.
   // Cursor routing never changes the operation identity or undo payload.
   const { cursorId: worker, ...operation } = input
@@ -303,51 +197,15 @@ export async function writeServiceEdit(
         .for("update")
       if (!drawing || !(await serviceGrantActive(tx, client)))
         throw new ToolRefused("Drawing not found or service access ended.")
+
       const previous = await reserve(tx, client, request)
       if (previous) return { result: { ...previous[0], replayed: true } }
-      const stored = parseStoredObject(drawing.data)
-      if (!stored) throw new ToolRefused("Drawing is unreadable.")
-      const { elements: raw, ...envelope } = stored
-      const persisted = toRoomElements(raw)
-      if (
-        raw !== undefined &&
-        (!Array.isArray(raw) || raw.length !== persisted.length)
-      )
-        throw new ToolRefused("Drawing is unreadable.")
-      // A client can narrow the precondition, never the Room/storage invariant.
-      const beforeRevision = sceneRevision(current)
-      if (sceneRevision(persisted) !== beforeRevision) throw conflict()
-      const covered =
-        rollback || append ? null : checkedSelection(current, input)
-      if (
-        !rollback &&
-        !append &&
-        !covered &&
-        beforeRevision !== input.baseRevision
-      )
-        throw conflict()
-      const { changes, after, files } = rollback
-        ? await reverse(tx, client, current, input, beforeRevision)
-        : append
-          ? await planAppend(tx, current, input)
-          : await planServiceEdit(tx, current, input)
-      // Even a future planner must not update an existing unguarded object.
-      const existingIds = new Set(current.map((el) => el.id))
-      if (
-        covered &&
-        changes.some((el) => existingIds.has(el.id) && !covered.has(el.id))
-      )
-        throw conflict()
-      // Labels are changed through the parent. Return only addressable ids.
-      const createdIds = rollback
-        ? []
-        : changes
-            .filter((el) => !existingIds.has(el.id) && !el.containerId)
-            .map((el) => el.id)
-      const inverse = rollback
-        ? { undo: null, undoRevision: null }
-        : await makeUndo(tx, id, current, changes, after, append || !!covered)
-      await storeFiles(tx, id, files, rollback)
+
+      const { envelope, beforeRevision } = checkedScene(drawing.data, current)
+      const { changes, after, files, existingIds, activityKind, journal } =
+        await prepareWrite(tx, client, input, current, beforeRevision)
+
+      await storeFiles(tx, id, files, kind === "rollback")
       const updated = await tx
         .update(drawings)
         .set({
@@ -358,6 +216,7 @@ export async function writeServiceEdit(
         .where(visible)
         .returning({ id: drawings.id })
       if (!updated.length) throw new ToolRefused("Drawing not found.")
+
       const receipt = await recordChange(tx, client, {
         requestId: request.id,
         drawingId: id,
@@ -366,10 +225,8 @@ export async function writeServiceEdit(
         summary,
         kind,
         beforeRevision,
-        createdIds: createdIds.length ? createdIds : null,
         ...describeScene(after),
-        ...inverse,
-        rollbackOf: rollback ? input.changeId : null,
+        ...journal,
       })
       return {
         result: { ...receipt, replayed: false },
@@ -379,7 +236,7 @@ export async function writeServiceEdit(
           client,
           id,
           space,
-          rollback ? "rollback" : append ? "add" : editKind(input),
+          activityKind,
           changes,
           worker,
           existingIds,
