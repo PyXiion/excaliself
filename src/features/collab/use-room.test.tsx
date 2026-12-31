@@ -256,6 +256,7 @@ function renderRoom(
   let status: ConnectionStatus = "connecting"
   let flushUploads: () => Promise<void> = async () => {}
   let room!: ReturnType<typeof useRoom>
+  const onAgentActivity = vi.fn()
   const onRoomFull = vi.fn()
   const onLinkDead = vi.fn()
   const onSceneUnreadable = vi.fn()
@@ -266,6 +267,7 @@ function renderRoom(
       name: "Ada",
       // The hook only ever reaches for the handful of methods above.
       excalidrawAPI: api as never,
+      onAgentActivity,
       onRoomFull: waitsForSeat ? undefined : onRoomFull,
       onLinkDead,
       onSceneUnreadable,
@@ -287,6 +289,7 @@ function renderRoom(
     socket,
     /** Navigating from one share link to another, component still mounted. */
     retoken: (next: string) => act(() => rerender(<Harness token={next} />)),
+    onAgentActivity,
     onRoomFull,
     onLinkDead,
     onSceneUnreadable,
@@ -331,6 +334,34 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+test("agent activity is transient feedback with no scene update, echo or hidden-tab replay", () => {
+  const api = fakeExcalidraw()
+  const { socket, onAgentActivity, isUnsaved } = renderRoom(api)
+  act(() => socket.receive({ type: "SCENE_INIT", payload: { elements: [] } }))
+  api.updateScene.mockClear()
+  const sent = socket.sent.length
+  const payload = {
+    agent: "abcdef123456",
+    kind: "add" as const,
+    points: [{ x: 10, y: 20 }],
+  }
+  const show = () =>
+    act(() => socket.receive({ type: "AGENT_ACTIVITY", payload }))
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false)
+  try {
+    show()
+    expect(onAgentActivity).toHaveBeenCalledWith(payload)
+    hidden.mockReturnValue(true)
+    show()
+    expect(onAgentActivity).toHaveBeenCalledOnce()
+    expect(socket.sent).toHaveLength(sent)
+    expect(api.updateScene).not.toHaveBeenCalled()
+    expect(isUnsaved()).toBe(false)
+  } finally {
+    hidden.mockRestore()
+  }
 })
 
 test("SCENE_INIT is applied to the canvas, and never re-enters local undo", () => {

@@ -24,6 +24,7 @@ import { toCollaborators } from "./collaborators"
 import { createDelivery } from "./delivery"
 import { utf8ByteLength } from "./frame-cap"
 import type {
+  AgentActivity,
   ClientMessage,
   Participant,
   PointerUpdate,
@@ -101,6 +102,8 @@ export function useRoom(options: {
   /** Guest display name; null for members, whose name the server takes from the session. */
   name: string | null
   excalidrawAPI: ExcalidrawImperativeAPI | null
+  /** Brief visual feedback on members' canvases after an MCP read or change. */
+  onAgentActivity?: (activity: AgentActivity) => void
   /** The first join found no seat. Without this, the tab waits for one. */
   onRoomFull?: () => void
   /**
@@ -165,6 +168,8 @@ export function useRoom(options: {
   const participantsRef = useRef<Participant[]>([])
   const selfConnectionIdRef = useRef<string | null>(null)
   // Refs keep the socket effect keyed on the room only; a rename must not reconnect.
+  const activityRef = useRef(options.onAgentActivity)
+  activityRef.current = options.onAgentActivity
   const apiRef = useRef(excalidrawAPI)
   apiRef.current = excalidrawAPI
   const openedWithRef = useRef(openedWith)
@@ -642,6 +647,11 @@ export function useRoom(options: {
 
           case "PARTICIPANTS":
             setRoster(message.payload.participants)
+            return
+
+          case "AGENT_ACTIVITY":
+            if (canvasReadyRef.current && !document.hidden)
+              activityRef.current?.(message.payload)
             return
 
           case "MOUSE_LOCATION": {

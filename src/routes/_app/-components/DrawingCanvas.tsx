@@ -34,6 +34,10 @@ import { Button } from "@/components/ui/button"
 import { useSidebar } from "@/components/ui/sidebar"
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog"
 import { currentUserQueryOptions } from "@/features/account/queries"
+import {
+  type AgentCursorHandle,
+  AgentCursors,
+} from "@/features/collab/AgentCursors"
 import { IMAGE_OPTIONS } from "@/features/collab/browser-image-cap"
 import { useRefreshLiveOnRoster } from "@/features/collab/queries"
 import {
@@ -256,8 +260,10 @@ export function DrawingCanvas({
   )
   const roomRefused = roomPath !== null && refusedRoom === roomPath
 
+  const agentCursors = useRef<AgentCursorHandle>(null)
   const room = useRoom({
     room: roomPath,
+    onAgentActivity: (activity) => agentCursors.current?.show(activity),
     // By id even in a link's Room: a member who can open it can read them.
     source: roomPathForDrawing(drawingId),
     // Members use their session name.
@@ -822,6 +828,15 @@ export function DrawingCanvas({
         {canvasChildren}
       </Excalidraw>
       {embeds.controls}
+      {excalidrawAPI &&
+        inSharedSpace &&
+        room.connectionStatus === "connected" && (
+          <AgentCursors
+            key={drawingId}
+            ref={agentCursors}
+            api={excalidrawAPI}
+          />
+        )}
       {/* Trashed: the banner's palette section stands in. */}
       {!readOnly && (
         <DrawingPaletteContext
