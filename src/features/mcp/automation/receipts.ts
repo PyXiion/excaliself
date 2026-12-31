@@ -60,11 +60,15 @@ export const identifier = z
 const hash = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex")
 
+export function sceneRevision(elements: readonly SceneElement[]) {
+  return hash(elements)
+}
+
 /** Includes order, tombstones and versions. Independent of metadata-only
  * updates, a Room's save time and browser viewport. */
 export function describeScene(elements: readonly SceneElement[]) {
   return {
-    revision: hash(elements),
+    revision: sceneRevision(elements),
     elements: elements.filter((e) => !e.isDeleted).length,
     images: referencedFileIds(elements).size,
   }

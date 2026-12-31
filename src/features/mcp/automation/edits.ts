@@ -26,7 +26,7 @@ import {
 } from "@/features/collab/room-session"
 import {
   parseStoredObject,
-  parseStoredScene,
+  toRoomElements,
 } from "@/features/collab/scene-store"
 import { withEdit } from "@/features/drawing-edits/apply"
 import { dataUrlToBytes } from "@/features/drawings/file-bytes"
@@ -51,7 +51,9 @@ import {
   requestFor,
   reserve,
   revisionSchema,
+  sceneRevision,
 } from "./receipts"
+import { selectionRevisionSchema, selectionSnapshot } from "./selection"
 
 // An edit service can make ordinary diagram changes and place images. It
 // cannot submit raw scenes, add HTML, change button targets or use the library.
@@ -79,7 +81,14 @@ const writeFields = {
     .describe("Brief reason for the change. Appears in drawing_history."),
   idempotencyKey: key,
 }
-export const commitInput = serviceEditInput.extend(writeFields)
+export const commitInput = serviceEditInput.extend({
+  ...writeFields,
+  baseRevision: z
+    .union([revisionSchema, selectionRevisionSchema])
+    .describe(
+      "Whole drawing revision, or selectionRevision for a change-only edit targeting exactly the selected ids. Both are available without a preview.",
+    ),
+})
 export const rollbackInput = z.strictObject({
   id: identifier,
   cursorId,
@@ -289,6 +298,36 @@ async function storeFiles(
   if (rows.length) await tx.insert(drawingFiles).values(rows)
 }
 
+const conflict = () =>
+  new ToolRefused(
+    "REVISION_CONFLICT: reread the affected content and replan. Do not substitute a newer revision without checking the changes.",
+  )
+
+function checkedSelection(
+  current: SceneElement[],
+  input: z.infer<typeof commitInput>,
+) {
+  if (!input.baseRevision.startsWith("selection:")) return null
+  if (
+    !input.change.length ||
+    input.remove.length ||
+    input.add.length ||
+    input.images.length ||
+    input.brief ||
+    input.gallery
+  )
+    throw new ToolRefused(
+      "A selectionRevision requires change only. For mixed operations use the whole drawing revision.",
+    )
+  const scope = selectionSnapshot(
+    input.id,
+    current,
+    input.change.map((item) => item.id),
+  )
+  if (scope?.revision !== input.baseRevision) throw conflict()
+  return scope.covered
+}
+
 /** Check both sides of the Room gate. A revocation, move, trash, stale
  * revision or failed insert rolls back the receipt, scene, files and log. */
 export async function writeServiceEdit(
@@ -328,29 +367,33 @@ export async function writeServiceEdit(
         throw new ToolRefused("Drawing not found or service access ended.")
       const previous = await reserve(tx, client, request)
       if (previous) return { result: { ...previous[0], replayed: true } }
-      const stored = parseStoredScene(drawing.data)
-      const raw = parseStoredObject(drawing.data)?.elements
+      const stored = parseStoredObject(drawing.data)
+      if (!stored) throw new ToolRefused("Drawing is unreadable.")
+      const { elements: raw, ...envelope } = stored
+      const persisted = toRoomElements(raw)
       if (
-        !stored.readable ||
-        (raw !== undefined &&
-          (!Array.isArray(raw) || raw.length !== stored.elements.length))
+        raw !== undefined &&
+        (!Array.isArray(raw) || raw.length !== persisted.length)
       )
         throw new ToolRefused("Drawing is unreadable.")
-      if (
-        describeScene(current).revision !== baseRevision ||
-        describeScene(stored.elements).revision !== baseRevision
-      )
-        throw new ToolRefused(
-          "REVISION_CONFLICT: reread the drawing and replan the change before retrying.",
-        )
+      // A client can narrow the precondition, never the Room/storage invariant.
+      const beforeRevision = sceneRevision(current)
+      if (sceneRevision(persisted) !== beforeRevision) throw conflict()
+      const covered = rollback ? null : checkedSelection(current, input)
+      if (!covered && beforeRevision !== baseRevision) throw conflict()
       const { changes, after, files } = rollback
         ? await reverse(tx, space, current, input)
         : await planServiceEdit(tx, current, input)
+      // Even a future planner must not update an existing unguarded object.
+      if (covered) {
+        const existing = new Set(current.map((el) => el.id))
+        if (changes.some((el) => existing.has(el.id) && !covered.has(el.id)))
+          throw conflict()
+      }
       const undo = rollback
         ? null
         : JSON.stringify(await inverse(tx, id, current, changes))
       await storeFiles(tx, id, files, rollback)
-      const { envelope } = stored
       const updated = await tx
         .update(drawings)
         .set({
@@ -368,7 +411,7 @@ export async function writeServiceEdit(
         space,
         summary,
         kind,
-        beforeRevision: baseRevision,
+        beforeRevision,
         ...describeScene(after),
         undo,
         rollbackOf: rollback ? input.changeId : null,

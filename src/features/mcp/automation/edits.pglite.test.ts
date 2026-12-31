@@ -308,6 +308,185 @@ test("service reads carry a revision for a direct commit without a PNG", async (
   ).rejects.toThrow("REVISION_CONFLICT")
 })
 
+async function twoCards(key: string) {
+  const result = await invoke("import_batch", {
+    space: "studio",
+    idempotencyKey: key,
+    drawings: [
+      {
+        name: "Parallel layout",
+        scene: {
+          elements: ["left", "right"].map((id, col) => ({
+            type: "rectangle",
+            id,
+            x: 10 + col * 440,
+            y: 20,
+            width: 176,
+            height: 84,
+          })),
+        },
+      },
+    ],
+  })
+  return result.drawings[0]
+}
+
+async function selectionEdit(
+  id: string,
+  target: string,
+  x: number,
+  token = first,
+) {
+  const { selectionRevision, selection } = await invoke(
+    "inspect_drawing",
+    {
+      id,
+      elementIds: [target],
+    },
+    token,
+  )
+  expect(selection).toContain(`[id ${target}]`)
+  expect(selectionRevision).toMatch(/^selection:[a-f0-9]{64}$/)
+  return {
+    id,
+    change: [{ id: target, x }],
+    idempotencyKey: `move-${id}-${target}-${x}`,
+    summary: "Move one card",
+    baseRevision: selectionRevision,
+  }
+}
+
+test("independent agents commit from the same snapshot, with replay and a linear audit log", async () => {
+  const { id, revision } = await twoCards("independent")
+  const left = await selectionEdit(id, "left", 76)
+  const right = await selectionEdit(id, "right", 800, second)
+  const focus = await invoke("read_drawing", { id, focusIds: ["left"] })
+  expect(focus).toContain(`selectionRevision: ${left.baseRevision}`)
+  const [a, b] = await Promise.all([
+    invoke("commit_drawing_edit", left),
+    invoke("commit_drawing_edit", right, second),
+  ])
+  expect(a.revision).not.toBe(b.revision)
+  const after = await stored(id)
+  expect(after.elements.map((el) => el.x)).toEqual([76, 800])
+  const last = await invoke("inspect_drawing", { id })
+  const firstRevision = a.revision === last.revision ? b.revision : a.revision
+  const { changes } = await invoke("drawing_history", { id })
+  expect(changes).toHaveLength(3)
+  expect(changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        beforeRevision: revision,
+        revision: firstRevision,
+      }),
+      expect.objectContaining({
+        beforeRevision: firstRevision,
+        revision: last.revision,
+      }),
+    ]),
+  )
+  expect(await invoke("commit_drawing_edit", left)).toEqual({
+    ...a,
+    replayed: true,
+  })
+  await expect(
+    invoke(
+      "commit_drawing_edit",
+      {
+        ...right,
+        baseRevision: revision,
+        idempotencyKey: "still-whole",
+      },
+      second,
+    ),
+  ).rejects.toThrow("REVISION_CONFLICT")
+})
+
+test("a shared target or dependency conflicts atomically, even without preview", async () => {
+  const { id } = await twoCards("shared-scope")
+  const winner = await selectionEdit(id, "left", 88)
+  const loser = await selectionEdit(id, "left", 111, second)
+  const group = await invoke("inspect_drawing", {
+    id,
+    elementIds: ["right", "left"],
+  })
+  const scope = await invoke("inspect_drawing", { id, elementIds: ["left"] })
+  expect(scope.selection).not.toContain("[id right]")
+  const both = {
+    id,
+    change: [
+      { id: "left", x: 123 },
+      { id: "right", x: 990 },
+    ],
+    summary: "Group",
+    baseRevision: group.selectionRevision,
+    idempotencyKey: "both-stale",
+  }
+  const results = await Promise.allSettled([
+    invoke("commit_drawing_edit", winner),
+    invoke("commit_drawing_edit", loser, second),
+  ])
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1)
+  expect(results).toContainEqual(
+    expect.objectContaining({
+      status: "rejected",
+      reason: expect.objectContaining({
+        message: expect.stringContaining("REVISION_CONFLICT"),
+      }),
+    }),
+  )
+  await expect(invoke("commit_drawing_edit", both)).rejects.toThrow(
+    "REVISION_CONFLICT",
+  )
+  expect((await stored(id)).elements[1].x).toBe(450)
+  const right = await selectionEdit(id, "right", 870)
+  const { revision } = await invoke("inspect_drawing", { id })
+  await invoke("commit_drawing_edit", {
+    id,
+    baseRevision: revision,
+    summary: "Bind cards",
+    idempotencyKey: "bind-cards",
+    add: [{ type: "arrow", from: "left", to: "right" }],
+  })
+  await expect(invoke("commit_drawing_edit", right)).rejects.toThrow(
+    "REVISION_CONFLICT",
+  )
+  expect((await stored(id)).elements[1].x).toBe(450)
+})
+
+test("selection tokens cannot be reused for other ids, drawings, removal, mixed edits, or rollback", async () => {
+  const { id, revision } = await twoCards("narrow")
+  const other = await twoCards("other-drawing")
+  const scope = await selectionEdit(id, "left", 107)
+  for (const patch of [
+    { id: other.id },
+    { change: [{ id: "right", x: 250 }] },
+    { remove: ["right"] },
+    { add: [{ type: "rectangle" }] },
+    { gallery },
+    { brief: { title: "Notes", sections: [{ title: "A", items: ["B"] }] } },
+  ])
+    await expect(
+      invoke("commit_drawing_edit", { ...scope, ...patch }),
+    ).rejects.toThrow()
+  for (const elementIds of [[], ["missing"], ["left", "left"]])
+    await expect(
+      invoke("inspect_drawing", { id, elementIds }),
+    ).rejects.toThrow()
+  expect((await invoke("inspect_drawing", { id })).revision).toBe(revision)
+  const ok = await invoke("commit_drawing_edit", scope)
+  await expect(
+    invoke("rollback_drawing_edit", {
+      id,
+      baseRevision: scope.baseRevision,
+      changeId: ok.changeId,
+      summary: "Undo",
+      idempotencyKey: "no-select-undo",
+    }),
+  ).rejects.toThrow()
+  expect((await stored(id)).elements[0].x).toBe(107)
+})
+
 test("a full Room queue signals a safe retry without reserving a key", async () => {
   const { id, revision } = await create("queue-base")
   const input = {

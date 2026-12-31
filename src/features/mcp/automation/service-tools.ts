@@ -98,7 +98,7 @@ export function registerServiceTools(
     {
       title: "Commit an automated change",
       description:
-        "Service edit scope only. Writes immediately without a member proposal. Use the revision from read_drawing or inspect_drawing as baseRevision, a summary and a new idempotencyKey. Preview is optional. On REVISION_CONFLICT, reread and replan. On a timeout retry the identical input and key. Check inspect_drawing and export_drawing after success.",
+        "Service edit scope only. Writes immediately without a member proposal. Pass baseRevision from read_drawing or inspect_drawing, a summary and a new idempotencyKey. For change alone, use selectionRevision for those exact ids to avoid conflicts on unrelated edits. Use the whole revision for mixed changes, additions and removals. Preview is optional. On REVISION_CONFLICT, reread and replan. On a timeout retry the identical input and key. Check inspect_drawing and export_drawing after success.",
       inputSchema: commitInput,
       annotations: write,
     },

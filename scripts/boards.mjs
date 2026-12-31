@@ -17,7 +17,7 @@ node scripts/boards.mjs <command> [options]
   folders [--space ID]
   import --space ID --key KEY [--folder ID] [--dry-run] [--attach]
          [--gallery-name NAME] [--columns 1..12] FILE...
-  inspect --id ID
+  inspect --id ID [--element ID ...]
   read --id ID
   history --id ID
   export --id ID --out FILE.png|FILE.svg|FILE.excalidraw
@@ -38,6 +38,7 @@ const definition = {
   space: string,
   key: string,
   id: string,
+  element: { type: "string", multiple: true },
   revision: string,
   change: string,
   summary: string,
@@ -287,7 +288,7 @@ async function run() {
       "columns",
       "gallery-name",
     ],
-    inspect: ["id"],
+    inspect: ["id", "element"],
     read: ["id"],
     history: ["id"],
     export: ["id", "out"],
@@ -340,6 +341,7 @@ async function run() {
     args.baseRevision = need("revision")
     args.idempotencyKey = need("key")
   }
+  if (opts.element) args.elementIds = opts.element
   if (opts.space) args.space = opts.space
   if (opts.folder) args.folderId = opts.folder
   if (allowed[command].includes("input"))

@@ -8,6 +8,7 @@ import { roomElements } from "@/features/collab/room-session"
 import { parseStoredScene } from "@/features/collab/scene-store"
 import { referencedFileIds } from "@/features/drawings/scene-write"
 import { visibleLiveTo } from "@/features/spaces/access"
+import { summarizeScene } from "../summary"
 import { cursorId } from "../tool-definitions"
 import { ToolRefused } from "../tool-error"
 import { batchInput, importBatch } from "./import-batch"
@@ -19,6 +20,7 @@ import {
   identifier,
   safeError,
 } from "./receipts"
+import { selectionIds, selectionSnapshot } from "./selection"
 
 export async function resultOf(run: () => Promise<unknown>) {
   try {
@@ -64,8 +66,15 @@ export async function inspectDrawing(
   client: Client,
   id: string,
   worker?: string,
+  elementIds?: string[],
 ) {
   const { visible, space, live, elements } = await readCurrent(db, client, id)
+  const scope = elementIds && selectionSnapshot(id, elements, elementIds)
+  if (elementIds && !scope)
+    throw new ToolRefused(
+      "Selection not found. Reread the drawing and check the element ids.",
+    )
+  const targets = elementIds && new Set(elementIds)
   const files = referencedFileIds(elements)
   const available = await db
     .select({
@@ -76,7 +85,14 @@ export async function inspectDrawing(
     .leftJoin(drawingFiles, eq(drawings.id, drawingFiles.drawingId))
     .where(and(visible, eq(drawings.space, space)))
   if (!available.length) throw new ToolRefused("Drawing not found.")
-  showAgent(client, id, space, "check", elements, worker)
+  showAgent(
+    client,
+    id,
+    space,
+    "check",
+    targets ? elements.filter((el) => targets.has(el.id)) : elements,
+    worker,
+  )
   let imageBytes = 0
   for (const file of available)
     if (file.id && files.delete(file.id)) imageBytes += file.bytes
@@ -85,6 +101,14 @@ export async function inspectDrawing(
     space,
     live,
     ...describeScene(elements),
+    ...(scope && {
+      selection: summarizeScene(
+        elements.filter((el) => scope.covered.has(el.id)),
+      ),
+      ...(client.serviceRole === "edit" && {
+        selectionRevision: scope.revision,
+      }),
+    }),
     imageBytes,
     missingImages:
       files.size +
@@ -131,12 +155,20 @@ export function registerBatchTools(
     {
       title: "Check drawing revision and images",
       description:
-        "Get the current element revision, counts of live elements and distinct referenced images, stored image bytes and missing images. Includes live Room edits. Check after a write, then export_drawing to inspect the result visually.",
-      inputSchema: z.strictObject({ id: identifier, cursorId }),
+        "Get the current element revision, counts of live elements and distinct referenced images, stored image bytes and missing images. Includes live Room edits. Pass elementIds to read only those objects and their dependencies. Edit services can use the returned selectionRevision for a change to exactly those ids, even if other objects change. Check after a write.",
+      inputSchema: z.strictObject({
+        id: identifier,
+        cursorId,
+        elementIds: selectionIds
+          .optional()
+          .describe(
+            "Up to 500 distinct existing element ids from read_drawing. Omit for the whole scene.",
+          ),
+      }),
       annotations: { readOnlyHint: true },
     },
-    ({ id, cursorId }) =>
-      resultOf(() => inspectDrawing(db, client, id, cursorId)),
+    ({ id, cursorId, elementIds }) =>
+      resultOf(() => inspectDrawing(db, client, id, cursorId, elementIds)),
   )
   server.registerTool(
     "drawing_history",
