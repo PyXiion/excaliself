@@ -2,7 +2,7 @@
 // and building these schemas each time cost more than most tools' work.
 
 import { z } from "zod"
-import { MAX_AGENT_STOPS } from "@/features/collab/protocol"
+import { MAX_AGENT_STOPS } from "@/features/collab/agent-activity"
 import { MAX_DRAWING_IMAGE_BYTES } from "@/features/collab/room-files"
 import {
   MAX_ROOM_ELEMENTS,

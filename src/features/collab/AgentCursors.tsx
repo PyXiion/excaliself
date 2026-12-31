@@ -10,6 +10,7 @@ import {
 } from "react"
 import { m } from "@/paraglide/messages"
 import { AgentMarks } from "./AgentMarks"
+import type { AgentActivity, AgentPoint } from "./agent-activity"
 import {
   type ActivityLayer,
   activate,
@@ -23,7 +24,6 @@ import {
   placeBadge,
   visibleTip,
 } from "./agent-motion"
-import type { AgentActivity, AgentPoint } from "./protocol"
 
 const action = {
   read: () => m.agent_cursor_read(),

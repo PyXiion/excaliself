@@ -1,4 +1,4 @@
-import type { AgentActivity, AgentPoint } from "./protocol"
+import type { AgentActivity, AgentPoint } from "./agent-activity"
 
 // Coordinates stay in scene space until each frame so the pointer follows
 // the viewport without moving the viewer's camera.

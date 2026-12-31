@@ -1,5 +1,5 @@
+import type { AgentMark } from "./agent-activity"
 import { type Mark, markAt } from "./agent-marks"
-import type { AgentMark } from "./protocol"
 
 type View = {
   width: number

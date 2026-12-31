@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+import type { AgentActivity, AgentMark } from "./agent-activity"
 import {
   type ActivityLayer,
   activate,
@@ -7,7 +8,6 @@ import {
   markAt,
   surfaceScale,
 } from "./agent-marks"
-import type { AgentActivity, AgentMark } from "./protocol"
 
 const blank: ActivityLayer = { cursors: [], marks: [] }
 const sample: AgentMark = {

@@ -1,5 +1,5 @@
+import type { AgentActivity, AgentMark } from "./agent-activity"
 import { type ActiveCursor, showActivity } from "./agent-motion"
-import type { AgentActivity, AgentMark } from "./protocol"
 
 export type Mark = {
   mark: AgentMark

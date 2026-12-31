@@ -1,4 +1,4 @@
-import type { AgentActivity } from "@/features/collab/protocol"
+import type { AgentActivity } from "@/features/collab/agent-activity"
 import { rooms } from "@/features/collab/room-registry"
 import {
   publishAgentActivity,

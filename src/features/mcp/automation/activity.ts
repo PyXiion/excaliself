@@ -9,7 +9,7 @@ import {
   MAX_AGENT_PATH_POINTS,
   MAX_AGENT_STOPS,
   parseAgentMark,
-} from "@/features/collab/protocol"
+} from "@/features/collab/agent-activity"
 import type { RoomActivity } from "@/features/collab/room-session"
 import { isSharedSpace } from "@/features/spaces/space-ids"
 import { ToolRefused } from "../tool-error"

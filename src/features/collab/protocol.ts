@@ -1,8 +1,16 @@
 // Room wire protocol: plain JSON, no E2E envelope. Hand-written guards, not a
 // schema library, to keep cursor parsing cheap and the guest bundle small.
 
+import { type AgentActivity, parseAgentActivity } from "./agent-activity"
 import type { SceneDifference } from "./scene-check"
 import { SCENE_BUCKETS } from "./scene-digest"
+import { isFiniteNumber, isRecord } from "./wire-guards"
+
+export {
+  type AgentActivity,
+  type AgentPoint,
+  MAX_AGENT_STOPS,
+} from "./agent-activity"
 
 export const ROOM_TOPIC = "room"
 
@@ -89,46 +97,6 @@ export type ClientMessage =
   /** Empty payload, so every message has the same shape. */
   | { type: "PING"; payload: Record<string, never> }
 
-// A live highlight of an authorized MCP operation. A server-only
-// message with no seat, cursor button, participant or editable scene data.
-export const MAX_AGENT_STOPS = 6
-export const MAX_AGENT_PATH_POINTS = 12
-export type AgentPoint = { x: number; y: number }
-/** Geometry only. Boxes rotate about their centers. Paths are already in
- * scene coordinates, including the connector's rotation. */
-export type AgentMark =
-  | {
-      mode: "create" | "update"
-      shape: "box" | "ellipse" | "diamond" | "text"
-      x: number
-      y: number
-      width: number
-      height: number
-      angle: number
-    }
-  | { mode: "create" | "update"; shape: "line"; path: AgentPoint[] }
-export type AgentStop = AgentPoint & { mark?: AgentMark }
-const AGENT_ACTIONS = [
-  "read",
-  "focus",
-  "check",
-  "preview",
-  "export",
-  "add",
-  "edit",
-  "remove",
-  "rollback",
-] as const
-const isAgentAction = (
-  value: unknown,
-): value is (typeof AGENT_ACTIONS)[number] =>
-  AGENT_ACTIONS.some((action) => action === value)
-export type AgentActivity = {
-  agent: string
-  kind: (typeof AGENT_ACTIONS)[number]
-  points: AgentStop[]
-}
-
 export type ServerMessage =
   | { type: "AGENT_ACTIVITY"; payload: AgentActivity }
   | {
@@ -175,68 +143,6 @@ export type ServerMessage =
 
 /** In code points. */
 export const MAX_NAME_LENGTH = 40
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value)
-}
-
-// Allow room around the MCP placement limits for rotated endpoints, while
-// keeping pathological imported coordinates out of the cursor overlay.
-export const isAgentCoordinate = (value: unknown): value is number =>
-  isFiniteNumber(value) && Math.abs(value) <= 1_000_000
-export const isAgentAngle = (value: unknown): value is number =>
-  isFiniteNumber(value) && Math.abs(value) <= 2 * Math.PI
-const isAgentDimension = (value: unknown): value is number =>
-  isFiniteNumber(value) && value > 0 && value <= 100_000
-
-/** Apply the same small allowlist on the sender and receiver. A bad mark
- * drops only the outline. The cursor can still visit the stop. */
-export function parseAgentMark(value: unknown): AgentMark | undefined {
-  if (!isRecord(value)) return
-  const { mode, shape } = value
-  if (mode !== "create" && mode !== "update") return
-  if (shape === "line") {
-    if (
-      !Array.isArray(value.path) ||
-      value.path.length < 2 ||
-      value.path.length > MAX_AGENT_PATH_POINTS ||
-      Object.keys(value).length !== 3
-    )
-      return
-    const path: AgentPoint[] = []
-    for (const point of value.path) {
-      if (
-        !isRecord(point) ||
-        !isAgentCoordinate(point.x) ||
-        !isAgentCoordinate(point.y) ||
-        Object.keys(point).length !== 2
-      )
-        return
-      path.push({ x: point.x, y: point.y })
-    }
-    if (path.every((p) => p.x === path[0].x && p.y === path[0].y)) return
-    return { mode, shape, path }
-  }
-  const { x, y, width, height, angle } = value
-  if (
-    (shape !== "box" &&
-      shape !== "ellipse" &&
-      shape !== "diamond" &&
-      shape !== "text") ||
-    !isAgentCoordinate(x) ||
-    !isAgentCoordinate(y) ||
-    !isAgentDimension(width) ||
-    !isAgentDimension(height) ||
-    !isAgentAngle(angle) ||
-    Object.keys(value).length !== 7
-  )
-    return
-  return { mode, shape, x, y, width, height, angle }
-}
 
 const parseNumbers = (value: unknown): number[] | null =>
   Array.isArray(value) && value.every(isFiniteNumber) ? value : null
@@ -459,34 +365,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   if (decoded.type === "PONG") return { type: "PONG", payload: {} }
 
   if (decoded.type === "AGENT_ACTIVITY") {
-    const { agent, kind, points } = payload
-    if (
-      typeof agent !== "string" ||
-      !/^[a-f0-9]{12}$/.test(agent) ||
-      !isAgentAction(kind) ||
-      !Array.isArray(points) ||
-      !points.length ||
-      points.length > MAX_AGENT_STOPS
-    )
-      return null
-    const stops: AgentStop[] = []
-    for (const point of points) {
-      if (
-        !isRecord(point) ||
-        !isAgentCoordinate(point.x) ||
-        !isAgentCoordinate(point.y)
-      )
-        return null
-      const stop: AgentStop = { x: point.x, y: point.y }
-      const mark =
-        (kind === "add" || kind === "edit") && parseAgentMark(point.mark)
-      if (mark) stop.mark = mark
-      stops.push(stop)
-    }
-    return {
-      type: "AGENT_ACTIVITY",
-      payload: { agent, kind, points: stops },
-    }
+    const activity = parseAgentActivity(payload)
+    return activity ? { type: "AGENT_ACTIVITY", payload: activity } : null
   }
 
   if (decoded.type === "SCENE_CHECKED") {
