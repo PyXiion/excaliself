@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, Copy, Plus } from "lucide-react"
+import { Bot, Check, Copy, Plus } from "lucide-react"
 import { useRef, useState } from "react"
 import { toast } from "sonner"
 import {
@@ -23,15 +23,28 @@ import {
   type AccessToken,
   accessTokensQueryOptions,
 } from "@/features/access-tokens/queries"
-import { createToken, revokeToken } from "@/features/access-tokens/server"
+import {
+  createServiceToken,
+  createToken,
+  revokeToken,
+} from "@/features/access-tokens/server"
+import { currentUserQueryOptions } from "@/features/account/queries"
+import { TEAM_SPACE } from "@/features/spaces/space-ids"
 import { useCopy } from "@/hooks/use-copy"
 import { useDelayedVisible } from "@/hooks/use-delayed-visible"
 import { formatAgo } from "@/lib/relative-time"
 import { m } from "@/paraglide/messages"
+import { getLocale } from "@/paraglide/runtime"
+import { ChoiceField, useEditableSpaces } from "./SpaceChoice"
 
 // Access tokens: for MCP clients that can't sign in with OAuth. A token is
 // shown once, in the dialog that makes it.
-export function AccessTokensSection() {
+export function AccessTokensSection({
+  servicesEnabled = false,
+}: {
+  servicesEnabled?: boolean
+}) {
+  const { data: user } = useQuery(currentUserQueryOptions())
   const { data: tokens, isPending } = useQuery(accessTokensQueryOptions())
   const showSkeleton = useDelayedVisible(isPending)
   const [creating, setCreating] = useState(false)
@@ -66,6 +79,7 @@ export function AccessTokensSection() {
         tokens && <TokenList tokens={tokens} />
       )}
       <NewTokenDialog open={creating} onOpenChange={setCreating} />
+      {servicesEnabled && user?.role === "admin" && <ServiceIssuer />}
     </section>
   )
 }
@@ -114,8 +128,28 @@ function TokenList({ tokens }: { tokens: AccessToken[] }) {
               suppressHydrationWarning
               className="break-words text-xs text-muted-foreground"
             >
-              {clientSpacesLabel(token.spaceIds, sharedSpaces)} ·{" "}
-              {m.settings_tokens_created({ ago: formatAgo(token.createdAt) })} ·{" "}
+              {token.serviceRole && token.expiresAt && (
+                <>
+                  {token.serviceRole === "edit"
+                    ? m.settings_service_edit()
+                    : m.settings_service_import()}{" "}
+                  ·{" "}
+                  {m.settings_service_until({
+                    date: new Date(token.expiresAt).toLocaleString(
+                      getLocale(),
+                      { dateStyle: "medium", timeStyle: "short" },
+                    ),
+                  })}{" "}
+                  ·{" "}
+                </>
+              )}
+              {token.serviceRole &&
+              token.spaceIds?.[0] === TEAM_SPACE &&
+              !sharedSpaces.some((s) => s.id === TEAM_SPACE)
+                ? m.spaces_team()
+                : clientSpacesLabel(token.spaceIds, sharedSpaces)}{" "}
+              · {m.settings_tokens_created({ ago: formatAgo(token.createdAt) })}{" "}
+              ·{" "}
               {token.lastUsedAt
                 ? m.settings_last_used({ ago: formatAgo(token.lastUsedAt) })
                 : m.settings_never_used()}
@@ -293,5 +327,172 @@ function TokensSkeleton() {
         <Skeleton className="h-3 w-56 motion-reduce:animate-none" />
       </div>
     </div>
+  )
+}
+
+function ServiceIssuer() {
+  const queryClient = useQueryClient()
+  const spaces = useEditableSpaces()
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState("")
+  const [space, setSpace] = useState<string | null>(null)
+  const [role, setRole] = useState<"import" | "edit">("import")
+  const [days, setDays] = useState<1 | 7 | 30>(7)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const create = useMutation({
+    mutationFn: createServiceToken,
+    gcTime: 0,
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: accessTokensQueryOptions().queryKey,
+      }),
+  })
+  const ready =
+    Boolean(name.trim()) &&
+    spaces.some((s) => s.value === space) &&
+    !create.isPending
+  const duration = new Intl.NumberFormat(getLocale(), {
+    style: "unit",
+    unit: "day",
+    unitDisplay: "long",
+  })
+  return (
+    <>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 px-4 py-3">
+        <div className="min-w-40 flex-1">
+          <h3 className="flex items-center gap-1.5 text-sm font-medium">
+            <Bot className="size-4" />
+            {m.settings_service_title()}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {m.settings_service_hint()}
+          </p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+          {m.settings_service_new()}
+        </Button>
+      </div>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!create.isPending) setOpen(next)
+        }}
+        onOpenChangeComplete={(visible) => {
+          if (visible) return
+          setName("")
+          setSpace(null)
+          setRole("import")
+          setDays(7)
+          create.reset()
+        }}
+      >
+        <DialogContent focusRef={nameRef} className="sm:max-w-lg">
+          {create.data ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>{m.settings_tokens_copy_title()}</DialogTitle>
+                <DialogDescription>
+                  {m.settings_tokens_copy_description()}
+                </DialogDescription>
+              </DialogHeader>
+              <CopyBox
+                label={m.settings_tokens_token_label()}
+                value={create.data.token}
+              />
+              <DialogFooter>
+                <Button size="sm" onClick={() => setOpen(false)}>
+                  {m.settings_done()}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <form
+              className="grid gap-4"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (ready && space)
+                  create.mutate({
+                    data: { name: name.trim(), space, role, days },
+                  })
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>{m.settings_service_new()}</DialogTitle>
+                <DialogDescription>
+                  {m.settings_service_hint()}
+                </DialogDescription>
+              </DialogHeader>
+              <Field>
+                <FieldLabel htmlFor="service-name">
+                  {m.settings_tokens_name_label()}
+                </FieldLabel>
+                <Input
+                  id="service-name"
+                  ref={nameRef}
+                  value={name}
+                  maxLength={100}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </Field>
+              <ChoiceField
+                label={m.settings_space_label()}
+                items={spaces}
+                value={space}
+                onChange={setSpace}
+              />
+              <div className="grid gap-4 sm:grid-cols-[1.5fr_1fr]">
+                <ChoiceField<"import" | "edit">
+                  label={m.settings_service_role()}
+                  value={role}
+                  onChange={setRole}
+                  items={[
+                    { value: "import", label: m.settings_service_import() },
+                    { value: "edit", label: m.settings_service_edit() },
+                  ]}
+                />
+                <ChoiceField
+                  label={m.settings_service_duration()}
+                  value={days}
+                  onChange={setDays}
+                  items={([1, 7, 30] as const).map((value) => ({
+                    value,
+                    label: duration.format(value),
+                  }))}
+                />
+              </div>
+              <p
+                role="status"
+                className="rounded-md bg-iris-muted px-3 py-2 text-xs leading-relaxed text-iris-strong"
+              >
+                {role === "edit"
+                  ? m.settings_service_warning()
+                  : m.settings_service_read()}
+              </p>
+              {create.error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {m.settings_tokens_create_failed()}
+                </p>
+              )}
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={create.isPending}
+                  onClick={() => setOpen(false)}
+                >
+                  {m.settings_cancel()}
+                </Button>
+                <Button type="submit" size="sm" disabled={!ready}>
+                  {create.isPending
+                    ? m.settings_tokens_creating()
+                    : m.settings_tokens_create()}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

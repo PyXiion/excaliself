@@ -16,11 +16,14 @@ import { SectionSkeleton } from "./-components/SectionSkeleton"
 // The MCP origin as the OAuth endpoints see it (oauth/endpoints.ts originOf).
 const getMcpOrigin = createServerFn({ method: "GET" }).handler(async () => {
   const request = getRequest()
-  return resolveOrigin({
-    baseUrl: env.BASE_URL,
-    headers: request.headers,
-    requestUrl: request.url,
-  })
+  return {
+    servicesEnabled: env.MCP_SERVICE_TOKENS,
+    origin: resolveOrigin({
+      baseUrl: env.BASE_URL,
+      headers: request.headers,
+      requestUrl: request.url,
+    }),
+  }
 })
 
 // Fixed for as long as the page is open.
@@ -34,14 +37,14 @@ const mcpOriginQueryOptions = () =>
 // Open to every member: each one connects their own AI assistant.
 export const Route = createFileRoute("/_app/settings/mcp")({
   loader: async ({ context: { queryClient } }) => {
-    const [origin] = await Promise.all([
+    const [settings] = await Promise.all([
       queryClient.ensureQueryData(mcpOriginQueryOptions()),
       // Together, so the page has one loading step. Failures are the lists'
       // to report.
       queryClient.prefetchQuery(connectedAppsQueryOptions()),
       queryClient.prefetchQuery(accessTokensQueryOptions()),
     ])
-    return origin
+    return settings
   },
   component: McpPage,
   pendingComponent: SectionSkeleton,
@@ -49,12 +52,12 @@ export const Route = createFileRoute("/_app/settings/mcp")({
 
 function McpPage() {
   useDocumentTitle(m.settings_nav_assistants(), { chrome: true })
-  const origin = Route.useLoaderData()
+  const { origin, servicesEnabled } = Route.useLoaderData()
   return (
     <div className="flex flex-col gap-8">
       <AssistantsSection origin={origin} />
       <Separator />
-      <AccessTokensSection />
+      <AccessTokensSection servicesEnabled={servicesEnabled} />
     </div>
   )
 }
