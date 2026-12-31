@@ -16,6 +16,7 @@ import {
 import { utf8ByteLength } from "./frame-cap"
 import { guestNameForConnection, pickParticipantColor } from "./identity"
 import type {
+  AgentActivity,
   ClientMessage,
   Participant,
   SceneElement,
@@ -1068,6 +1069,33 @@ export async function roomElements(
   return registry.rooms.get(roomId) === room ? sceneOf(room) : null
 }
 
+/** Only the cue crosses the socket. The original space prevents a late
+ * event from a previous workspace reaching a moved drawing's new audience. */
+export type RoomActivity = { space: string; cue: AgentActivity }
+
+export function publishAgentActivity(
+  registry: RoomRegistry,
+  roomId: string,
+  activity: RoomActivity | undefined,
+  seated?: Seat[],
+) {
+  if (!activity || registry.closing || !isSharedSpace(activity.space)) return
+  const room = registry.rooms.get(roomId)
+  if (!room || room.access?.space !== activity.space) return
+  const frame = frameOf({ type: "AGENT_ACTIVITY", payload: activity.cue })
+  for (const seat of seated ?? room.seats.values()) {
+    const { peer } = seat
+    if (room.seats.get(peer.id) !== seat || !seatCanSee(seat, room.access))
+      continue
+    // Cosmetic, so skip a slow socket instead of competing with real edits.
+    try {
+      if (peer.bufferedAmount < MAX_SEAT_BUFFERED_BYTES) peer.send(frame)
+    } catch {
+      // A disconnected viewer must not affect the operation or other viewers.
+    }
+  }
+}
+
 /**
  * The Room is still the sole writer. Queue synchronously on the same promise
  * scene frames already await, including for a drawing with no open sockets.
@@ -1081,6 +1109,7 @@ export function commitRoomChange<T>(
   transact: (current: SceneElement[]) => Promise<{
     result: T
     changes?: SceneElement[]
+    activity?: RoomActivity
     envelope?: Record<string, unknown>
   }>,
 ): Promise<T> {
@@ -1097,7 +1126,9 @@ export function commitRoomChange<T>(
       await finishRoomWrite(registry, room)
       if (registry.closing || registry.rooms.get(roomId) !== room)
         throw new Error("Drawing unavailable")
-      const { result, changes, envelope } = await transact(sceneOf(room))
+      const { result, changes, envelope, activity } = await transact(
+        sceneOf(room),
+      )
       if (changes?.length) {
         // The planner keeps existing layers in place and appends new layers.
         for (const element of changes) {
@@ -1122,6 +1153,7 @@ export function commitRoomChange<T>(
             // Scene checks repair dropped frames on a connection still alive.
           }
         }
+        publishAgentActivity(registry, roomId, activity, seated)
       }
       return result
     })

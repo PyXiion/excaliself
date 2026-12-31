@@ -22,6 +22,7 @@ import {
   exceedsRoomLimits,
   MAX_ROOM_ELEMENTS,
   MAX_ROOM_SCENE_BYTES,
+  publishAgentActivity,
   roomElements,
 } from "@/features/collab/room-session"
 import {
@@ -76,6 +77,7 @@ import { restoreDrawingUnit, restoreFolderUnit } from "@/features/trash/restore"
 import { purgeDeadline, TRASH_RETENTION_DAYS } from "@/features/trash/retention"
 import { trashDrawingUnit, trashFolderUnit } from "@/features/trash/trash"
 import packageJson from "../../../package.json"
+import { activityFor, editKind } from "./automation/activity"
 import { asService, type Client } from "./automation/receipts"
 import { registerServiceTools } from "./automation/service-tools"
 import { registerBatchTools } from "./automation/tools"
@@ -384,7 +386,7 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
             : `Space ${drawing.space}`,
         folder ? `, folder "${folder}"` : "",
       ].join("")
-      return text(
+      const result = text(
         [
           `${JSON.stringify(drawing.name)} (${where}), last edited ${drawing.updatedAt.toISOString()}. ${drawingUrl(id)}`,
           summarizeScene(elements),
@@ -395,6 +397,13 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
             : []),
         ].join("\n\n"),
       )
+      if (rooms.rooms.has(id))
+        publishAgentActivity(
+          rooms,
+          id,
+          activityFor(member, id, drawing.space, "read", elements),
+        )
+      return result
     },
   )
 
@@ -794,7 +803,17 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
       )
     for (const [index, element] of library.elements.entries())
       slots.set(element.id, `libraryItems[${library.owners[index]}]`)
-    return { scene, current, after, plan, pictures, library, elements, slots }
+    return {
+      space: drawing.space,
+      scene,
+      current,
+      after,
+      plan,
+      pictures,
+      library,
+      elements,
+      slots,
+    }
   }
 
   server.registerTool(
@@ -854,8 +873,16 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     "edit_drawing",
     toolDefinitions.edit_drawing,
     async ({ summary, ...input }) => {
-      const { plan, pictures, library, elements } = await planDrawingEdit(input)
+      const { space, plan, pictures, library, elements } =
+        await planDrawingEdit(input)
       const edit = drawingEdits.propose({
+        activity: activityFor(
+          member,
+          input.id,
+          space,
+          editKind(input),
+          elements,
+        ),
         drawingId: input.id,
         userId: member.id,
         client: member.client,

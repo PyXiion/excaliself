@@ -3,6 +3,8 @@
 
 import { createServerFn } from "@tanstack/react-start"
 import { z } from "zod"
+import { rooms } from "@/features/collab/room-registry"
+import { publishAgentActivity } from "@/features/collab/room-session"
 import { listUpdates } from "@/features/list-updates/hub"
 import { editsChanged } from "@/features/list-updates/protocol"
 import { authMiddleware } from "@/middleware/auth"
@@ -41,7 +43,10 @@ export const decideDrawingEdit = createServerFn({ method: "POST" })
     const decided = drawingEdits.decide(data.id, userId, data.decision)
     const edit = drawingEdits.get(data.id, userId)
     // The member's other tabs drop the card.
-    if (decided && edit)
+    if (decided && edit) {
       listUpdates.notify(editsChanged(edit.drawingId), { to: [userId] })
+      if (edit.status === "applied")
+        publishAgentActivity(rooms, edit.drawingId, edit.activity)
+    }
     return decided
   })

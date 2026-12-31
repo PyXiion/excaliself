@@ -6,6 +6,34 @@ import {
   sanitizeName,
 } from "./protocol"
 
+test("only the server can send bounded, anonymous agent activity", () => {
+  const payload = {
+    agent: "0abc123def45",
+    kind: "read",
+    points: [{ x: 10, y: -3.5 }],
+  }
+  const pack = (extra: object = {}) =>
+    JSON.stringify({
+      type: "AGENT_ACTIVITY",
+      payload: { ...payload, ...extra },
+    })
+  expect(parseServerMessage(pack({ name: "irrelevant" }))).toEqual({
+    type: "AGENT_ACTIVITY",
+    payload,
+  })
+  expect(parseClientMessage(pack())).toBeNull()
+  for (const kind of ["add", "edit", "remove", "rollback"])
+    expect(parseServerMessage(pack({ kind }))?.type).toBe("AGENT_ACTIVITY")
+  for (const invalid of [
+    { agent: "client" },
+    { kind: "apply" },
+    { points: [] },
+    { points: [{ x: 1, y: "2" }] },
+    { points: Array(7).fill(payload.points[0]) },
+  ])
+    expect(parseServerMessage(pack(invalid))).toBeNull()
+})
+
 test("a JOIN message carries the sanitized name", () => {
   expect(
     parseClientMessage('{"type":"JOIN","payload":{"name":"  Ada  "}}'),

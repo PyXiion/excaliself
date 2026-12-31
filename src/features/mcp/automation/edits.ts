@@ -42,6 +42,7 @@ import { planPictures } from "../scene/gallery"
 import { MAX_ELEMENTS, SceneInputError } from "../scene/skeleton"
 import { editInput } from "../tool-definitions"
 import { ToolRefused } from "../tool-error"
+import { activityFor, editKind } from "./activity"
 import {
   describeScene,
   identifier,
@@ -364,7 +365,18 @@ export async function writeServiceEdit(
         undo,
         rollbackOf: rollback ? input.changeId : null,
       })
-      return { result: { ...receipt, replayed: false }, changes, envelope }
+      return {
+        result: { ...receipt, replayed: false },
+        changes,
+        envelope,
+        activity: activityFor(
+          client,
+          id,
+          space,
+          rollback ? "rollback" : editKind(input),
+          changes,
+        ),
+      }
     }),
   )
   if (!result.replayed) notifySpaces(client.id, [space], LISTS_CHANGED)

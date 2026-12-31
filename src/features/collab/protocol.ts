@@ -89,7 +89,18 @@ export type ClientMessage =
   /** Empty payload, so every message has the same shape. */
   | { type: "PING"; payload: Record<string, never> }
 
+// A short highlight of a real board read or an applied edit. A server-only
+// message with no seat, cursor button, participant or editable scene data.
+export const MAX_AGENT_STOPS = 6
+export type AgentPoint = { x: number; y: number }
+export type AgentActivity = {
+  agent: string
+  kind: "read" | "add" | "edit" | "remove" | "rollback"
+  points: AgentPoint[]
+}
+
 export type ServerMessage =
+  | { type: "AGENT_ACTIVITY"; payload: AgentActivity }
   | {
       type: "ROOM_JOINED"
       payload: {
@@ -362,6 +373,37 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   const payload = decoded.payload
 
   if (decoded.type === "PONG") return { type: "PONG", payload: {} }
+
+  if (decoded.type === "AGENT_ACTIVITY") {
+    const { agent, kind, points } = payload
+    if (
+      typeof agent !== "string" ||
+      !/^[a-f0-9]{12}$/.test(agent) ||
+      (kind !== "read" &&
+        kind !== "add" &&
+        kind !== "edit" &&
+        kind !== "remove" &&
+        kind !== "rollback") ||
+      !Array.isArray(points) ||
+      !points.length ||
+      points.length > MAX_AGENT_STOPS
+    )
+      return null
+    const stops: AgentPoint[] = []
+    for (const point of points) {
+      if (
+        !isRecord(point) ||
+        !isFiniteNumber(point.x) ||
+        !isFiniteNumber(point.y)
+      )
+        return null
+      stops.push({ x: point.x, y: point.y })
+    }
+    return {
+      type: "AGENT_ACTIVITY",
+      payload: { agent, kind, points: stops },
+    }
+  }
 
   if (decoded.type === "SCENE_CHECKED") {
     const scene = parseSceneMessage(payload)

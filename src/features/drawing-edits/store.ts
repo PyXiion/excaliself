@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto"
 import type { SceneElement } from "@/features/collab/protocol"
 import type { RoomFile } from "@/features/collab/room-files"
+import type { RoomActivity } from "@/features/collab/room-session"
 import { processSingleton } from "@/lib/process-singleton"
 import type { Revision } from "./apply"
 
@@ -48,6 +49,8 @@ export type DrawingEdit = {
   /** When a tab claimed it, for the claim's lease. */
   claimedAt: number | null
   status: EditStatus
+  /** Server-only. Sent once if the member's tab reports a successful Apply. */
+  activity?: RoomActivity
 }
 
 export type ProposedEdit = Omit<

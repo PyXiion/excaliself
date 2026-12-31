@@ -28,6 +28,7 @@ import {
   MIN_CHECK_GAP_MS,
   moveRoomToSpace,
   PARTICIPANT_IDLE_TIMEOUT_MS,
+  publishAgentActivity,
   ROOM_FLUSH_INTERVAL_MS,
   type RoomPeer,
   type RoomRegistry,
@@ -2650,6 +2651,66 @@ test("a closed drawing shares one load and a join waits for all preceding commit
   expect(await roomElements(registry, ROOM)).toEqual([second])
   await leaveRoom(registry, ROOM, peer)
   expect(registry.rooms.size).toBe(0)
+})
+
+test("agent activity reaches only present members of the same space, outside the scene", async () => {
+  const registry = registryFrom(async () => ({
+    elements: [],
+    access: { space: "team", createdBy: null },
+    readable: true,
+  }))
+  const read = {
+    space: "team",
+    cue: {
+      agent: "0123456789ab",
+      kind: "read" as const,
+      points: [{ x: 12, y: 14 }],
+    },
+  }
+  publishAgentActivity(registry, ROOM, read)
+  expect(registry.rooms.size).toBe(0)
+  const viewer = fakePeer("viewer")
+  const linked = fakePeer("linked")
+  const visitor = fakePeer("visitor")
+  const slow = fakePeer("slow")
+  await joinRoom(registry, ROOM, viewer, {
+    ...member("Ada"),
+    canEdit: false,
+    spaces: new Map([["team", "view"]]),
+  })
+  await joinRoom(registry, ROOM, linked, {
+    ...member("Other"),
+    spaces: new Map(),
+  })
+  await joinRoom(registry, ROOM, visitor, guest)
+  await joinRoom(registry, ROOM, slow, member("Busy"))
+  slow.bufferedAmount = MAX_SEAT_BUFFERED_BYTES
+  publishAgentActivity(registry, ROOM, { ...read, space: "previous" })
+  expect(framesOf(viewer, "AGENT_ACTIVITY")).toEqual([])
+  publishAgentActivity(registry, ROOM, read)
+  expect(framesOf(viewer, "AGENT_ACTIVITY")).toEqual([
+    { type: "AGENT_ACTIVITY", payload: read.cue },
+  ])
+  expect(registry.rooms.get(ROOM)?.dirty).toBe(false)
+  expect(sceneIn(registry)).toEqual([])
+  expect(framesOf(slow, "AGENT_ACTIVITY")).toEqual([])
+  const activity = { ...read, cue: { ...read.cue, kind: "add" as const } }
+  await commitRoomChange(registry, ROOM, async () => ({
+    result: 1,
+    changes: [element("a", 1)],
+    activity,
+  }))
+  await commitRoomChange(registry, ROOM, async () => ({ result: 1, activity }))
+  expect(viewer.sent.slice(-2).map((frame) => frame.type)).toEqual([
+    "SCENE_UPDATE",
+    "AGENT_ACTIVITY",
+  ])
+  expect(framesOf(viewer, "AGENT_ACTIVITY")).toHaveLength(2)
+  for (const peer of [visitor, linked]) {
+    expect(framesOf(peer, "SCENE_UPDATE")).toHaveLength(1)
+    expect(framesOf(peer, "AGENT_ACTIVITY")).toEqual([])
+  }
+  await closeAllRooms(registry)
 })
 
 test("storage errors never publish or poison a Room's next change", async () => {
