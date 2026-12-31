@@ -43,9 +43,114 @@ test("only the server can send bounded, anonymous agent activity", () => {
     { kind: "apply" },
     { points: [] },
     { points: [{ x: 1, y: "2" }] },
+    { points: [{ x: 1e20, y: 1 }] },
     { points: Array(7).fill(payload.points[0]) },
   ])
     expect(parseServerMessage(pack(invalid))).toBeNull()
+})
+
+test("only add and edit events can carry anonymous geometry", () => {
+  const box = {
+    mode: "update",
+    shape: "ellipse",
+    x: -13,
+    y: 4,
+    width: 17,
+    height: 19,
+    angle: -0.4,
+  }
+  const line = {
+    mode: "create",
+    shape: "line",
+    path: Array.from({ length: 12 }, (_, n) => ({ x: n, y: -n - 1 })),
+  }
+  const stop = { x: -3.25, y: 4.5 }
+  const packet = (kind: string, marks: unknown[]) => ({
+    type: "AGENT_ACTIVITY",
+    payload: {
+      agent: "0abc123def45",
+      kind,
+      points: marks.map((mark) => ({ ...stop, mark })),
+    },
+  })
+  for (const kind of ["add", "edit"]) {
+    const message = packet(kind, [box, line])
+    const frame = JSON.stringify(message)
+    expect(parseServerMessage(frame)).toEqual(message)
+    expect(parseClientMessage(frame)).toBeNull()
+  }
+  for (const kind of [
+    "read",
+    "focus",
+    "preview",
+    "check",
+    "export",
+    "remove",
+    "rollback",
+  ]) {
+    const frame = JSON.stringify(packet(kind, [box, line]))
+    expect(parseServerMessage(frame)).toStrictEqual({
+      type: "AGENT_ACTIVITY",
+      payload: { agent: "0abc123def45", kind, points: [stop, stop] },
+    })
+  }
+})
+
+test("a malformed mark is dropped without losing its stop or its neighbors", () => {
+  const stop = { x: 10, y: 20 }
+  const box = {
+    mode: "create",
+    shape: "box",
+    x: 12,
+    y: -4,
+    width: 20,
+    height: 30,
+    angle: 0,
+  }
+  const line = { mode: "update", shape: "line", path: [stop, { x: 1, y: 2 }] }
+  const frame = (mark: unknown) => ({
+    type: "AGENT_ACTIVITY",
+    payload: {
+      agent: "0abc123def45",
+      kind: "edit",
+      points: [
+        { ...stop, mark },
+        { ...stop, mark: line },
+      ],
+    },
+  })
+  const expected = {
+    type: "AGENT_ACTIVITY",
+    payload: {
+      agent: "0abc123def45",
+      kind: "edit",
+      points: [stop, { ...stop, mark: line }],
+    },
+  }
+  for (const malformed of [
+    null,
+    "box",
+    { ...box, mode: "remove" },
+    { ...box, shape: "image" },
+    { ...box, width: 0 },
+    { ...box, height: -1 },
+    { ...box, width: 1e20 },
+    { ...box, x: 1e20 },
+    { ...box, y: -1e20 },
+    { ...box, angle: "20" },
+    { ...box, angle: 1e20 },
+    { ...box, id: "hidden" },
+    { ...line, path: [stop] },
+    { ...line, path: [stop, stop] },
+    { ...line, path: [stop, null] },
+    { ...line, path: [stop, { x: "1", y: 2 }] },
+    { ...line, path: [stop, { x: -1e20, y: 2 }] },
+    { ...line, path: [stop, { x: 1, y: 2, text: "hidden" }] },
+    { ...line, path: Array.from({ length: 13 }, (_, x) => ({ x, y: 1 })) },
+  ]) {
+    const raw = JSON.stringify(frame(malformed))
+    expect(parseServerMessage(raw)).toStrictEqual(expected)
+  }
 })
 
 test("a JOIN message carries the sanitized name", () => {

@@ -897,9 +897,9 @@ test("read and export see a commit completed during the wait for a temporary Roo
   }
 })
 
-test("a live member receives scoped MCP cursors through the real Room encoder and browser decoder", async () => {
-  const { id, revision } = await create("presence")
+async function observeMember(id: string) {
   const seen: AgentActivity[] = []
+  const markedFrames: string[] = []
   const peer: RoomPeer = {
     id: "observer",
     bufferedAmount: 0,
@@ -907,6 +907,8 @@ test("a live member receives scoped MCP cursors through the real Room encoder an
     subscribe: vi.fn(),
     close: vi.fn(),
     send(frame) {
+      // The browser also strips unexpected marks. Check the wire separately.
+      if (frame.includes('"mark"')) markedFrames.push(frame)
       const event = parseServerMessage(frame)
       if (event?.type === "AGENT_ACTIVITY") seen.push(event.payload)
     },
@@ -919,6 +921,12 @@ test("a live member receives scoped MCP cursors through the real Room encoder an
     canEdit: true,
     spaces: new Map([["studio", "edit"]]),
   })
+  return { peer, seen, markedFrames }
+}
+
+test("a live member receives scoped MCP cursors through the real Room encoder and browser decoder", async () => {
+  const { id, revision } = await create("presence")
+  const { peer, seen, markedFrames } = await observeMember(id)
   try {
     const focus = { id, cursorId: "worker-a", focusIds: ["start"] }
     await invoke("read_drawing", focus)
@@ -943,7 +951,11 @@ test("a live member receives scoped MCP cursors through the real Room encoder an
     const plan = { ...target, change: [{ id: "start", x: 700 }] }
     await invoke("preview_drawing_edit", plan)
     await invoke("inspect_drawing", target)
+    await invoke("read_drawing", target)
     expect(seen[2].points).toEqual(seen[0].points)
+    expect(markedFrames).toHaveLength(0)
+    for (const { points } of seen)
+      for (const point of points) expect(point.mark).toBeUndefined()
     expect((await stored(id)).elements[0].x).toBe(10)
     const input = {
       ...plan,
@@ -951,16 +963,39 @@ test("a live member receives scoped MCP cursors through the real Room encoder an
       idempotencyKey: "presence-write",
       summary: "Move",
     }
-    await invoke("commit_drawing_edit", input)
-    await invoke("commit_drawing_edit", { ...input, cursorId: "other-worker" })
+    const receipt = await invoke("commit_drawing_edit", input)
+    const replay = await invoke("commit_drawing_edit", {
+      ...input,
+      cursorId: "other-worker",
+    })
+    expect(replay).toEqual({ ...receipt, replayed: true })
+    await expect(
+      invoke("commit_drawing_edit", {
+        ...input,
+        idempotencyKey: "presence-stale",
+        change: [{ id: "start", x: 910 }],
+      }),
+    ).rejects.toThrow("REVISION_CONFLICT")
+    expect(markedFrames).toHaveLength(1)
     expect(seen.map((e) => e.kind)).toEqual([
       "focus",
       "focus",
       "preview",
       "check",
+      "read",
       "edit",
     ])
-    expect(seen[4].points[0].x).toBeGreaterThan(700)
+    const moved = seen[5].points[0]
+    expect(moved.x).toBeGreaterThan(700)
+    expect(moved.mark).toEqual({
+      mode: "update",
+      shape: "box",
+      x: 700,
+      y: 20,
+      width: 120,
+      height: 60,
+      angle: 0,
+    })
     expect(seen.slice(2).every((e) => e.agent === seen[0].agent)).toBe(true)
     expect(JSON.stringify(seen)).not.toContain("worker-")
     vi.useFakeTimers()
@@ -976,7 +1011,8 @@ test("a live member receives scoped MCP cursors through the real Room encoder an
           }),
       )
       await vi.advanceTimersByTimeAsync(2600)
-      expect(seen).toHaveLength(6)
+      expect(seen).toHaveLength(7)
+      expect(seen[6]).toEqual(cue.cue)
       finish()
       expect(await render).toBe("ready")
       await expect(
@@ -985,11 +1021,90 @@ test("a live member receives scoped MCP cursors through the real Room encoder an
         }),
       ).rejects.toThrow("failed render")
       await vi.advanceTimersByTimeAsync(5100)
-      expect(seen).toHaveLength(6)
+      expect(seen).toHaveLength(7)
     } finally {
       vi.useRealTimers()
     }
   } finally {
+    await leaveRoom(rooms, id, peer)
+  }
+})
+
+test("append and mixed edits send committed geometry to members while guests receive only the scene", async () => {
+  const { id } = await create("presence-blocks")
+  const { peer, seen } = await observeMember(id)
+  const frames: string[] = []
+  const guest: RoomPeer = {
+    ...peer,
+    id: "guest",
+    send: (frame) => frames.push(frame),
+  }
+  await joinRoom(rooms, id, guest, {
+    userId: null,
+    sessionId: null,
+    displayName: null,
+    image: null,
+    canEdit: false,
+    spaces: new Map(),
+  })
+  try {
+    const input = block(id, "Entrance")
+    const added = await invoke("append_drawing", input)
+    expect(await invoke("append_drawing", input)).toEqual({
+      ...added,
+      replayed: true,
+    })
+    expect(seen.map((cue) => cue.kind)).toEqual(["add"])
+    // The two labels travel with their containers. The arrow has its own path.
+    const stops = seen[0].points
+    expect(stops).toHaveLength(3)
+    const marks = stops.map((point) => point.mark)
+    const { elements } = await stored(id)
+    const boxes = elements.filter(
+      (el) => el.type === "rectangle" && el.id !== "start",
+    )
+    expect(boxes).toHaveLength(2)
+    for (const el of boxes) {
+      expect(marks).toContainEqual({
+        mode: "create",
+        shape: "box",
+        x: el.x,
+        y: el.y,
+        width: el.width,
+        height: el.height,
+        angle: 0,
+      })
+    }
+    const line = stops.find((point) => point.mark?.shape === "line")
+    if (line?.mark?.shape !== "line") throw new Error("Missing arrow mark")
+    expect(line.mark.mode).toBe("create")
+    expect(line.mark.path.length).toBeGreaterThanOrEqual(2)
+    expect(line.mark.path.at(-1)).toEqual({ x: line.x, y: line.y })
+
+    await invoke("commit_drawing_edit", {
+      id,
+      baseRevision: added.revision,
+      idempotencyKey: "presence-mixed",
+      summary: "Move the start and add a destination",
+      change: [{ id: "start", x: 510 }],
+      add: [{ type: "ellipse", x: 920, y: 40, width: 150, height: 80 }],
+    })
+    expect(seen.map((cue) => cue.kind)).toEqual(["add", "edit"])
+    expect(seen[1].points).toHaveLength(2)
+    expect(seen[1].points.map((point) => point.mark)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ mode: "update", shape: "box", x: 510 }),
+        expect.objectContaining({ mode: "create", shape: "ellipse", x: 920 }),
+      ]),
+    )
+    const updates = frames.filter(
+      (frame) => parseServerMessage(frame)?.type === "SCENE_UPDATE",
+    )
+    expect(updates).toHaveLength(2)
+    expect(frames.join("")).not.toContain("AGENT_ACTIVITY")
+    expect(frames.join("")).not.toContain('"mark"')
+  } finally {
+    await leaveRoom(rooms, id, guest)
     await leaveRoom(rooms, id, peer)
   }
 })

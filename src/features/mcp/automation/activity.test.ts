@@ -4,6 +4,7 @@ import { activityFor, editKind, focusTargets, previewTargets } from "./activity"
 const client = { credentialId: "credential", client: "Keep this on the server" }
 const card = {
   id: "shape",
+  type: "rectangle",
   x: 1,
   y: 2,
   width: 100,
@@ -145,4 +146,156 @@ test("only pure additions or removals use a specific label", () => {
   expect(editKind({ ...empty, remove: ["old"] })).toBe("remove")
   expect(editKind({ ...empty, remove: ["old"], add: [{}] })).toBe("edit")
   expect(editKind({ ...empty, change: [{}] })).toBe("edit")
+})
+
+test("a mixed edit distinguishes new and existing objects without sending their ids or content", () => {
+  const changes = [
+    { ...card, angle: Math.PI / 4, link: "hidden link" },
+    { ...card, type: "text", id: "bound", containerId: card.id, groupIds: [] },
+    { ...card, id: "sibling" },
+    { ...card, type: "text", id: "note", groupIds: [] },
+    {
+      ...card,
+      type: "image",
+      id: "picture",
+      fileId: "hidden bytes",
+      groupIds: [],
+    },
+    { ...card, type: "ellipse", id: "ring", groupIds: [] },
+    { ...card, type: "diamond", id: "choice", groupIds: [] },
+  ]
+  const activity = activityFor(
+    client,
+    "a",
+    "team",
+    "edit",
+    changes,
+    "writer",
+    new Set([card.id, "ring"]),
+  )
+  const box = { x: 1, y: 2, width: 100, height: 100, angle: 0 }
+  expect(activity?.cue.points.map((p) => p.mark)).toStrictEqual([
+    { ...box, mode: "update", shape: "box", angle: Math.PI / 4 },
+    { ...box, mode: "create", shape: "text" },
+    { ...box, mode: "create", shape: "box" },
+    { ...box, mode: "update", shape: "ellipse" },
+    { ...box, mode: "create", shape: "diamond" },
+  ])
+  expect(JSON.stringify(activity)).not.toMatch(
+    /hidden|private|writer|credential|groupIds|containerId|fileId/,
+  )
+})
+
+test("rotated connectors end at the cursor, including negative local coordinates", () => {
+  for (const type of ["arrow", "line"]) {
+    const connector = {
+      type,
+      id: "edge",
+      x: 100,
+      y: 200,
+      width: 40,
+      height: 20,
+      angle: Math.PI / 2,
+      points: [
+        [0, 0],
+        [-40, 0],
+        [-40, 20],
+      ],
+      startBinding: { elementId: card.id },
+    }
+    const cue = activityFor(
+      client,
+      "a",
+      "team",
+      "add",
+      [card, connector],
+      undefined,
+      new Set([card.id]),
+    )?.cue
+    expect(cue?.points[0].mark?.mode).toBe("update")
+    expect(cue?.points[1]).toStrictEqual({
+      x: 70,
+      y: 190,
+      mark: {
+        mode: "create",
+        shape: "line",
+        path: [
+          { x: 90, y: 230 },
+          { x: 90, y: 190 },
+          { x: 70, y: 190 },
+        ],
+      },
+    })
+  }
+})
+
+test("unsupported geometry and non-writing operations never draw marks", () => {
+  for (const kind of [
+    "read",
+    "preview",
+    "check",
+    "focus",
+    "export",
+    "remove",
+    "rollback",
+  ] as const)
+    expect(
+      activityFor(client, "a", "team", kind, [card])?.cue.points,
+    ).toStrictEqual([{ x: 85, y: 98 }])
+  for (const extra of [
+    { opacity: 0 },
+    { opacity: -1 },
+    { opacity: "0" },
+    { type: "text", text: "   " },
+    { isDeleted: true },
+    {
+      type: "freedraw",
+      points: [
+        [0, 0],
+        [1, 2],
+      ],
+    },
+    { type: "line", points: [[0, 0]] },
+    {
+      type: "line",
+      points: [
+        [0, 0],
+        ["2", 3],
+        [1, 2],
+      ],
+    },
+    { type: "arrow", points: Array.from({ length: 13 }, (_, x) => [x, 0]) },
+    {
+      type: "arrow",
+      points: [
+        [0, 0],
+        [1e20, 2],
+        [1, 2],
+      ],
+    },
+    { width: 0 },
+    { height: -1 },
+  ]) {
+    const cue = activityFor(client, "a", "team", "edit", [
+      { ...card, ...extra },
+    ])?.cue
+    expect(cue?.points).toHaveLength(1)
+    expect(cue?.points[0]).not.toHaveProperty("mark")
+  }
+})
+
+test("only the six sampled stops of a large addition carry geometry", () => {
+  const many = Array.from({ length: 32 }, (_, x) => ({
+    ...card,
+    id: String(x),
+    x,
+    groupIds: [],
+  }))
+  const marks = activityFor(client, "a", "team", "add", many)?.cue.points.map(
+    (p) => p.mark,
+  )
+  expect(marks).toHaveLength(6)
+  expect(marks?.map((m) => m?.shape === "box" && m.x)).toEqual([
+    0, 6, 12, 19, 25, 31,
+  ])
 })

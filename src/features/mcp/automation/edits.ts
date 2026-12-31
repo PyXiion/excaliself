@@ -382,6 +382,7 @@ export async function writeServiceEdit(
           rollback ? "rollback" : append ? "add" : editKind(input),
           changes,
           worker,
+          existingIds,
         ),
       }
     }),

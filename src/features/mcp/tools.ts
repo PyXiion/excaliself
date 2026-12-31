@@ -965,7 +965,7 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     "edit_drawing",
     toolDefinitions.edit_drawing,
     async ({ summary, ...input }) => {
-      const { space, plan, pictures, library, elements } =
+      const { space, plan, pictures, library, elements, current } =
         await planDrawingEdit(input)
       const edit = drawingEdits.propose({
         activity: activityFor(
@@ -975,6 +975,7 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
           editKind(input),
           elements,
           input.cursorId,
+          new Set(current.map((el) => el.id)),
         ),
         drawingId: input.id,
         userId: member.id,
