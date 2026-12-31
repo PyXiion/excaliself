@@ -2625,6 +2625,31 @@ test("a Room serializes before and after peer frames with a durable commit, even
   expect(registry.rooms.size).toBe(0)
 })
 
+test("a service commit sends only its changes in scene layer order", async () => {
+  const lower = element("lower", 1)
+  const untouched = element("middle", 1, { index: "a1" })
+  const upper = element("upper", 1, { index: "a2" })
+  const registry = registryFrom(async () => ({
+    elements: [lower, untouched, upper],
+    access: null,
+    readable: true,
+  }))
+  const peer = fakePeer("watching")
+  await joinRoom(registry, ROOM, peer, member("Ada"))
+  const added = element("added", 1, { index: "a3" })
+  const first = { ...lower, version: 2 }
+  const last = { ...upper, version: 2 }
+  await commitRoomChange(registry, ROOM, async () => ({
+    result: true,
+    changes: [added, last, first],
+  }))
+  expect(sceneIn(registry)).toEqual([first, untouched, last, added])
+  expect(framesOf(peer, "SCENE_UPDATE")).toEqual([
+    { type: "SCENE_UPDATE", payload: { elements: [first, last, added] } },
+  ])
+  await leaveRoom(registry, ROOM, peer)
+})
+
 test("a closed drawing shares one load and a join waits for all preceding commits", async () => {
   const load = vi.fn(async () => ({
     elements: [],

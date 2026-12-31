@@ -1138,17 +1138,23 @@ export function commitRoomChange<T>(
       )
       if (changes?.length) {
         // The planner keeps existing layers in place and appends new layers.
+        const changedIds = new Set<string>()
         for (const element of changes) {
+          changedIds.add(element.id)
           room.elementsById.set(element.id, element)
           room.maxVersion = Math.max(room.maxVersion, element.version)
         }
-        room.bytes = sceneBytes(sceneOf(room))
+        const scene = sceneOf(room)
+        room.bytes = sceneBytes(scene)
         if (envelope) room.saveState.envelope = envelope
         room.saveState.sweptAt = 0
         const now = registry.now()
-        const frame = frameOf(
-          sceneUpdate(changes.filter((el) => isSyncableElement(el, now))),
+        // Excalidraw restores each delta before merging it. Out-of-order
+        // indices would be repaired on the client, changing layer versions.
+        const delta = scene.filter(
+          (el) => changedIds.has(el.id) && isSyncableElement(el, now),
         )
+        const frame = frameOf(sceneUpdate(delta))
         for (const seat of seated) {
           const { peer } = seat
           if (room.seats.get(peer.id) !== seat) continue
