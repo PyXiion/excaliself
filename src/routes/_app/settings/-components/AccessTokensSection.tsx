@@ -35,7 +35,7 @@ import { useDelayedVisible } from "@/hooks/use-delayed-visible"
 import { formatAgo } from "@/lib/relative-time"
 import { m } from "@/paraglide/messages"
 import { getLocale } from "@/paraglide/runtime"
-import { ChoiceField, useEditableSpaces } from "./SpaceChoice"
+import { ChoiceField, ServiceDuration, useEditableSpaces } from "./SpaceChoice"
 
 // Access tokens: for MCP clients that can't sign in with OAuth. A token is
 // shown once, in the dialog that makes it.
@@ -351,11 +351,6 @@ function ServiceIssuer() {
     Boolean(name.trim()) &&
     spaces.some((s) => s.value === space) &&
     !create.isPending
-  const duration = new Intl.NumberFormat(getLocale(), {
-    style: "unit",
-    unit: "day",
-    unitDisplay: "long",
-  })
   return (
     <>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 px-4 py-3">
@@ -450,15 +445,7 @@ function ServiceIssuer() {
                     { value: "edit", label: m.settings_service_edit() },
                   ]}
                 />
-                <ChoiceField
-                  label={m.settings_service_duration()}
-                  value={days}
-                  onChange={setDays}
-                  items={([1, 7, 30] as const).map((value) => ({
-                    value,
-                    label: duration.format(value),
-                  }))}
-                />
+                <ServiceDuration value={days} onChange={setDays} />
               </div>
               <p
                 role="status"

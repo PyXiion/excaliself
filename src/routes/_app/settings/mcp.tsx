@@ -55,7 +55,7 @@ function McpPage() {
   const { origin, servicesEnabled } = Route.useLoaderData()
   return (
     <div className="flex flex-col gap-8">
-      <AssistantsSection origin={origin} />
+      <AssistantsSection origin={origin} servicesEnabled={servicesEnabled} />
       <Separator />
       <AccessTokensSection servicesEnabled={servicesEnabled} />
     </div>

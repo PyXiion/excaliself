@@ -14,17 +14,20 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
+import { currentUserQueryOptions } from "@/features/account/queries"
 import {
   type ConnectedApp,
   connectedAppsQueryOptions,
 } from "@/features/oauth/queries"
 import { disconnectApp } from "@/features/oauth/server"
 import type { SharedSpace } from "@/features/spaces/shared-spaces"
+import { TEAM_SPACE } from "@/features/spaces/space-ids"
 import { useDelayedVisible } from "@/hooks/use-delayed-visible"
 import { formatAgo } from "@/lib/relative-time"
 import { cn } from "@/lib/utils"
 import { m } from "@/paraglide/messages"
 import { CopyBox, NewTokenDialog } from "./AccessTokensSection"
+import { AppAutomation } from "./AppAutomation"
 import {
   type Assistant,
   assistantOf,
@@ -74,7 +77,14 @@ const ORDER: Assistant[] = ["claude", "chatgpt", "claude-code", "other"]
 // One row per AI assistant, with its OAuth connections. Connect opens the
 // steps for that assistant. `origin` is the OAuth issuer's (BASE_URL), not
 // the browser's: a LAN alias would fail the resource check.
-export function AssistantsSection({ origin }: { origin: string }) {
+export function AssistantsSection({
+  origin,
+  servicesEnabled = false,
+}: {
+  origin: string
+  servicesEnabled?: boolean
+}) {
+  const { data: user } = useQuery(currentUserQueryOptions())
   const { data: apps, isPending } = useQuery(connectedAppsQueryOptions())
   const showSkeleton = useDelayedVisible(isPending)
   const [open, setOpen] = useState<Assistant | null>(null)
@@ -108,6 +118,7 @@ export function AssistantsSection({ origin }: { origin: string }) {
         apps && (
           <AssistantList
             apps={apps}
+            automation={servicesEnabled && user?.role === "admin"}
             reaches={reaches}
             onConnect={(assistant) => {
               setShown(assistant)
@@ -137,10 +148,12 @@ export function AssistantsSection({ origin }: { origin: string }) {
 
 function AssistantList({
   apps,
+  automation,
   reaches,
   onConnect,
 }: {
   apps: ConnectedApp[]
+  automation: boolean
   reaches: (assistant: Assistant) => boolean
   onConnect: (assistant: Assistant) => void
 }) {
@@ -209,6 +222,7 @@ function AssistantList({
                       ? m.settings_assistants_unreachable_short()
                       : tagline()}
                 </p>
+                {only && <AppAutomation app={only} enabled={automation} />}
               </div>
               {only ? (
                 disconnectButton(only)
@@ -239,6 +253,7 @@ function AssistantList({
                       >
                         {usage(app, sharedSpaces)}
                       </p>
+                      <AppAutomation app={app} enabled={automation} />
                     </div>
                     {disconnectButton(app, true)}
                   </li>
@@ -253,7 +268,7 @@ function AssistantList({
 }
 
 const usage = (app: ConnectedApp, sharedSpaces: SharedSpace[]) =>
-  `${clientSpacesLabel(app.spaceIds, sharedSpaces)} · ${m.settings_apps_connected({ ago: formatAgo(app.createdAt) })} · ${
+  `${app.serviceExpiresAt && app.spaceIds?.[0] === TEAM_SPACE && !sharedSpaces.some((s) => s.id === TEAM_SPACE) ? m.spaces_team() : clientSpacesLabel(app.spaceIds, sharedSpaces)} · ${m.settings_apps_connected({ ago: formatAgo(app.createdAt) })} · ${
     app.lastUsedAt
       ? m.settings_last_used({ ago: formatAgo(app.lastUsedAt) })
       : m.settings_never_used()

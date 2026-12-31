@@ -12,6 +12,7 @@ import {
 import { currentUserQueryOptions } from "@/features/account/queries"
 import { TEAM_SPACE } from "@/features/spaces/space-ids"
 import { m } from "@/paraglide/messages"
+import { getLocale } from "@/paraglide/runtime"
 
 export function useEditableSpaces() {
   const { data: user } = useQuery(currentUserQueryOptions())
@@ -31,6 +32,34 @@ export function useEditableSpaces() {
     labels.indexOf(s.label) === labels.lastIndexOf(s.label)
       ? s
       : { ...s, label: `${s.label} · ${s.value}` },
+  )
+}
+
+export function ServiceDuration({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: 1 | 7 | 30
+  onChange: (days: 1 | 7 | 30) => void
+  disabled?: boolean
+}) {
+  const duration = new Intl.NumberFormat(getLocale(), {
+    style: "unit",
+    unit: "day",
+    unitDisplay: "long",
+  })
+  return (
+    <ChoiceField
+      label={m.settings_service_duration()}
+      value={value}
+      onChange={onChange}
+      disabled={disabled}
+      items={([1, 7, 30] as const).map((days) => ({
+        value: days,
+        label: duration.format(days),
+      }))}
+    />
   )
 }
 
