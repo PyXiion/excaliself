@@ -54,14 +54,12 @@ async function agent(
 
 beforeAll(async () => {
   db = await createPreviewDb()
-  await db
-    .insert(users)
-    .values({
-      id: "admin",
-      role: "admin",
-      name: "Owner",
-      email: "owner@example.invalid",
-    })
+  await db.insert(users).values({
+    id: "admin",
+    role: "admin",
+    name: "Owner",
+    email: "owner@example.invalid",
+  })
   await db.insert(spaces).values([
     { id: "studio", name: "Studio" },
     { id: "other", name: "Other" },
