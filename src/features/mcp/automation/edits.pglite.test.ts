@@ -21,6 +21,7 @@ import {
   parseServerMessage,
 } from "@/features/collab/protocol"
 import { rooms } from "@/features/collab/room-registry"
+import * as session from "@/features/collab/room-session"
 import {
   commitRoomChange,
   joinRoom,
@@ -865,6 +866,35 @@ test("verification follows the retained operation through disjoint writes, confl
   await expect(
     invoke("inspect_drawing", check, (await agent("Outside", "other")).token),
   ).rejects.toThrow("Drawing not found")
+})
+
+test("read and export see a commit completed during the wait for a temporary Room", async () => {
+  const { id } = await create("after-room-wait")
+  const original = session.roomElements
+  const wait = vi.spyOn(session, "roomElements")
+  try {
+    for (const [tool, label] of [
+      ["read_drawing", "First"],
+      ["export_scene", "Second"],
+    ]) {
+      let receipt: { revision: string; elements: number } | undefined
+      wait.mockImplementationOnce(async (...args) => {
+        receipt = await invoke("append_drawing", block(id, label))
+        expect(rooms.rooms.has(id)).toBe(false)
+        return original(...args)
+      })
+      const result = await invoke(tool, { id })
+      expect(receipt).toBeDefined()
+      if (tool === "read_drawing") {
+        expect(result).toContain(label)
+        expect(result).toContain(`revision: ${receipt?.revision}`)
+      } else {
+        expect(result.elements).toBe(receipt?.elements)
+      }
+    }
+  } finally {
+    wait.mockRestore()
+  }
 })
 
 test("a live member receives scoped MCP cursors through the real Room encoder and browser decoder", async () => {

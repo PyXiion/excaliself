@@ -263,8 +263,16 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     return drawing
   }
 
-  const findDrawing = (id: string, { includeOpenThreads = false } = {}) =>
-    selectDrawing(id, {
+  /** Check visibility on both sides of the Room wait. A commit on a drawing
+   * with no browsers can finish and reap its temporary Room during the wait.
+   * Read stored data only afterwards, so that fallback sees the commit. */
+  const findDrawing = async (
+    id: string,
+    { includeOpenThreads = false } = {},
+  ) => {
+    const { space } = await selectDrawing(id, { space: drawings.space })
+    const live = await roomElements(rooms, id)
+    const drawing = await selectDrawing(id, {
       name: drawings.name,
       data: drawings.data,
       space: drawings.space,
@@ -272,18 +280,21 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
       updatedAt: drawings.updatedAt,
       ...(includeOpenThreads && { openThreads: openThreadCount(id) }),
     })
+    if (drawing.space !== space)
+      throw new ToolRefused("The drawing moved. Find it again.")
+    return { ...drawing, live }
+  }
 
-  /** The scene now: a live Room holds newer edits than the stored scene. */
-  const currentElements = async (id: string, data: string) => {
-    const elements = (await roomElements(rooms, id)) ?? parseSceneElements(data)
+  type FoundDrawing = Awaited<ReturnType<typeof findDrawing>>
+  const currentElements = ({ live, data }: FoundDrawing) => {
+    const elements = live ?? parseSceneElements(data)
     if (!elements)
       throw new ToolRefused("This drawing's data is damaged and can't be read.")
     return elements as Record<string, unknown>[]
   }
 
   /** {@link currentElements} with the stored scene around them, parsed once. */
-  const currentScene = async (id: string, data: string) => {
-    const live = await roomElements(rooms, id)
+  const currentScene = ({ live, data }: FoundDrawing) => {
     const stored = parseScene(data)
     const elements = live ?? stored?.elements
     if (!elements)
@@ -383,12 +394,11 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
       const drawing = await findDrawing(id, {
         includeOpenThreads: embedId === undefined,
       })
-      const [elements, folders] = await Promise.all([
-        currentElements(id, drawing.data),
+      const elements = currentElements(drawing)
+      const folders =
         embedId === undefined && drawing.folderId
-          ? listFolders(db, member)
-          : [],
-      ])
+          ? await listFolders(db, member)
+          : []
       if (embedId !== undefined) {
         const element = elements.find((e) => e.id === embedId && !e.isDeleted)
         const embed = element && readEmbed(element)
@@ -447,7 +457,7 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     toolDefinitions.export_drawing,
     async ({ id, format, darkMode, background, padding, scale, cursorId }) => {
       const drawing = await findDrawing(id)
-      const { elements, stored } = await currentScene(id, drawing.data)
+      const { elements, stored } = currentScene(drawing)
       const cue = showAgent(
         member,
         id,
@@ -502,7 +512,7 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     toolDefinitions.export_scene,
     async ({ id, includeImages, cursorId }) => {
       const drawing = await findDrawing(id)
-      const { elements, stored } = await currentScene(id, drawing.data)
+      const { elements, stored } = currentScene(drawing)
       showAgent(member, id, drawing.space, "export", elements, cursorId)
       const files = includeImages
         ? await loadImageFiles(db, id, elements)
@@ -798,11 +808,9 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
       mcpSpaces(db, member),
     ])
     requireEditor(spaces, drawing.space)
-    const [live, stored] = await Promise.all([
-      // A live Room holds newer edits than the stored scene.
-      roomElements(rooms, id),
-      images.length > 0 || gallery ? storedImages(db, id) : null,
-    ])
+    const { live } = drawing
+    const stored =
+      images.length > 0 || gallery ? await storedImages(db, id) : null
     const scene = parseStoredObject(drawing.data)
     if (!live && !scene)
       throw new Error("This drawing's data is damaged and can't be changed.")
@@ -1339,7 +1347,7 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     toolDefinitions.list_comments,
     async ({ id, includeResolved }) => {
       const drawing = await findDrawing(id)
-      const elements = await currentElements(id, drawing.data)
+      const elements = currentElements(drawing)
       // After the Room wait: this checks access again.
       const threads = await listThreads(db, member, id, includeResolved)
       const describeAnchor = anchorReader(elements)
@@ -1372,10 +1380,7 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
       try {
         checkCommentText(id)
         const drawing = await findDrawing(id)
-        const anchor = anchorForTool(
-          await currentElements(id, drawing.data),
-          elementId,
-        )
+        const anchor = anchorForTool(currentElements(drawing), elementId)
         const threadId = await createThread(db, member, {
           drawingId: id,
           anchor,
