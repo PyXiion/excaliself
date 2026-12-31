@@ -15,6 +15,10 @@ RUN pnpm install --offline --frozen-lockfile
 
 COPY . .
 
+# Checkouts made with umask 077 keep their modes through COPY. Make the
+# migrations and static assets readable by the non-root runtime user.
+RUN chmod -R a+rX drizzle public
+
 # Node's default heap scales with host RAM; the Vite build needs ~4 GB
 RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm build
 
@@ -48,6 +52,6 @@ EXPOSE 3000
 
 # /api/health answers 200 only when the app is serving and Postgres is reachable
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
-  CMD wget -qO /dev/null "http://127.0.0.1:${PORT}/api/health" || exit 1
+  CMD wget -Y off -qO /dev/null "http://127.0.0.1:${PORT}/api/health" || exit 1
 
 CMD ["node", ".output/server/index.mjs"]
