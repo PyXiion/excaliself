@@ -276,20 +276,32 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
    * Read stored data only afterwards, so that fallback sees the commit. */
   const findDrawing = async (
     id: string,
-    { includeOpenThreads = false } = {},
+    { includeOpenThreads = false, needsLibrary = false } = {},
   ): Promise<FoundDrawing> => {
     const { space } = await selectDrawing(id, { space: drawings.space })
     const live = await roomElements(rooms, id)
-    const drawing = await selectDrawing(id, {
-      name: drawings.name,
-      data: drawings.data,
-      space: drawings.space,
-      folderId: drawings.folderId,
-      updatedAt: drawings.updatedAt,
-      ...(includeOpenThreads && { openThreads: openThreadCount(id) }),
-    })
-    if (drawing.space !== space)
-      throw new ToolRefused("The drawing moved. Find it again.")
+    const [drawing] = await db
+      .select({
+        name: drawings.name,
+        data: drawings.data,
+        space: drawings.space,
+        folderId: drawings.folderId,
+        updatedAt: drawings.updatedAt,
+        ...(includeOpenThreads && { openThreads: openThreadCount(id) }),
+      })
+      .from(drawings)
+      .where(
+        and(
+          eq(drawings.id, id),
+          eq(drawings.space, space),
+          visibleLiveTo(drawings, member),
+        ),
+      )
+    if (!drawing) {
+      // Preserve the specific refusal when both permissions were lost.
+      if (needsLibrary) await requireLibrary()
+      throw new ToolRefused("Drawing not found")
+    }
     return { ...drawing, live }
   }
 
@@ -811,7 +823,7 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
         "Nothing to change: give add, brief, embeds, images, gallery, libraryItems, change, or remove.",
       )
     const [drawing, spaces] = await Promise.all([
-      findDrawing(id),
+      findDrawing(id, { needsLibrary: libraryItems.length > 0 }),
       mcpSpaces(db, member),
     ])
     requireEditor(spaces, drawing.space)
@@ -828,7 +840,7 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
       { add, change, remove, embeds, brief: input.brief },
       refs,
     )
-    // After the Room wait: the member may have left Team meanwhile.
+    // Recheck Team membership after waiting on both the Room and files.
     if (libraryItems.length > 0) await requireLibrary()
     const library = await planLibraryPlacements(
       db,

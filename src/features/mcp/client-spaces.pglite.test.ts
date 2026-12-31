@@ -381,6 +381,9 @@ async function callDuringChange(
 test.each([
   ["list_comments", {}],
   ["add_comment", { body: "Hi" }],
+  ["read_drawing", {}],
+  ["export_scene", {}],
+  ["export_drawing", {}],
 ])(
   "%s is refused when the drawing leaves the limit during the Room wait",
   async (tool, args) => {
