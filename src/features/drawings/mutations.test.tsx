@@ -3,9 +3,9 @@ import {
   QueryClientProvider,
   QueryObserver,
 } from "@tanstack/react-query"
-import { act, renderHook } from "@testing-library/react"
+import { act, cleanup, renderHook } from "@testing-library/react"
 import type { ReactNode } from "react"
-import { beforeEach, expect, test, vi } from "vitest"
+import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { useBulkStar } from "./bulk-mutations"
 import { setDrawingsStarred } from "./bulk-server"
 import {
@@ -75,6 +75,10 @@ function setup() {
 }
 
 const flush = () => act(async () => {})
+
+// These tests deliberately leave several mutations pending. Unsubscribe
+// the React roots before jsdom goes away and late notifications fire.
+afterEach(cleanup)
 
 beforeEach(() => {
   vi.clearAllMocks()
