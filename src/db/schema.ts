@@ -463,8 +463,11 @@ export const drawingChanges = pgTable(
     elements: integer("elements").notNull(),
     images: integer("images").notNull(),
     rollbackOf: text("rollbackOf"),
-    // Only the most recent edit keeps its inverse. JSON text preserves the
-    // same values (including escaped nulls) as drawings.data.
+    // Native object ids are part of the durable receipt for a retry.
+    createdIds: text("createdIds").array(),
+    // Null guard means strict scene undo, including pre-migration receipts.
+    // Small independent operations can also undo against their post-state.
+    undoRevision: text("undoRevision"),
     undo: text("undo"),
     createdAt: timestamp("createdAt")
       .notNull()

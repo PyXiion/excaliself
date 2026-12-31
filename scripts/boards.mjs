@@ -24,12 +24,14 @@ node scripts/boards.mjs <command> [options]
   preview --id ID [--input EDIT.json] [--out FILE.png] [PICTURE...]
   propose --id ID --summary TEXT [--input EDIT.json] [PICTURE...]
   status --change PROPOSAL_ID
+  append --id ID --key KEY --summary TEXT [--input EDIT.json] [PICTURE...]
   commit --id ID --key KEY --revision REV --summary TEXT [--input EDIT.json] [PICTURE...]
   rollback --id ID --key KEY --revision REV --summary TEXT --change CHANGE_ID
 An edit file may contain add, change, remove, brief, images or gallery.
 Pass --columns with local pictures. Commit and rollback need an edit service.
 Use read or inspect for the revision. A service preview is optional.
-Import, commit and rollback verify the resulting revisions and images.
+An append accepts new content only, without a revision.
+Import, append, commit and rollback verify the resulting revisions and images.
 Retry only the identical write with its original key and credential.`
 
 const string = { type: "string" }
@@ -295,6 +297,7 @@ async function run() {
     preview: ["id", "input", "out", "columns"],
     propose: ["id", "input", "summary", "columns"],
     status: ["change"],
+    append: ["id", "input", "key", "summary", "columns"],
     commit: ["id", "input", "key", "revision", "summary", "columns"],
     rollback: ["id", "change", "key", "revision", "summary"],
   }
@@ -302,7 +305,7 @@ async function run() {
     !Object.hasOwn(allowed, command) ||
     Object.keys(opts).some((k) => !allowed[command].includes(k)) ||
     (paths.length &&
-      !["import", "preview", "propose", "commit"].includes(command))
+      !["import", "preview", "propose", "append", "commit"].includes(command))
   )
     throw new Error("Unexpected command, option or file. See --help.")
   const need = (k) => {
@@ -337,10 +340,9 @@ async function run() {
   if (allowed[command].includes("change"))
     args[command === "status" ? "editId" : "changeId"] = need("change")
   if (allowed[command].includes("summary")) args.summary = need("summary")
-  if (allowed[command].includes("revision")) {
+  if (allowed[command].includes("revision"))
     args.baseRevision = need("revision")
-    args.idempotencyKey = need("key")
-  }
+  if (allowed[command].includes("key")) args.idempotencyKey = need("key")
   if (opts.element) args.elementIds = opts.element
   if (opts.space) args.space = opts.space
   if (opts.folder) args.folderId = opts.folder
@@ -356,6 +358,7 @@ async function run() {
     status: "get_drawing_edit",
     preview: "preview_drawing_edit",
     propose: "edit_drawing",
+    append: "append_drawing",
     commit: "commit_drawing_edit",
     rollback: "rollback_drawing_edit",
   }
@@ -374,7 +377,9 @@ async function run() {
   const { data, attachment } = await api.tool(tools[command], args)
   if (opts.out) await save(opts.out, attachment)
   return output(
-    ["commit", "rollback"].includes(command) ? await verify(api, data) : data,
+    ["append", "commit", "rollback"].includes(command)
+      ? await verify(api, data)
+      : data,
   )
 }
 

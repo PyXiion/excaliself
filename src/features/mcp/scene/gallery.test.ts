@@ -1,6 +1,40 @@
 import { expect, test } from "vitest"
 import { MAX_DRAWING_IMAGE_BYTES } from "@/features/collab/room-files"
-import { galleryInput, planPictures } from "./gallery"
+import {
+  belowContent,
+  contentBounds,
+  galleryInput,
+  planPictures,
+} from "./gallery"
+
+test("automatic placement accounts for rotated shapes, reversed arrows and deletions", () => {
+  const el = {
+    id: "block",
+    version: 1,
+    versionNonce: 7,
+    x: 50,
+    y: 40,
+    width: 100,
+    height: 20,
+  }
+  const all = [
+    { ...el, angle: Math.PI / 2 },
+    {
+      ...el,
+      id: "line",
+      type: "arrow",
+      points: [
+        [0, 0],
+        [-180, -60],
+        [-140, 40],
+      ],
+    },
+    { ...el, id: "trash", y: 400, isDeleted: true },
+  ]
+  expect(contentBounds(all)).toEqual({ left: -130, top: -20, bottom: 100 })
+  expect(belowContent(all)).toEqual({ x: -130, y: 164 })
+  expect(belowContent([])).toEqual({ x: 0, y: 0 })
+})
 
 const portrait =
   "data:image/svg+xml," +

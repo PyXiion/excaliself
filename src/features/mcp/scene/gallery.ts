@@ -40,22 +40,55 @@ const CARD = SIDE + PAD * 2
 export const galleryWidth = (columns: number) => columns * (CARD + GAP) - GAP
 const FONT = { fontFamily: FONT_FAMILY.normal, fontSize: 16 }
 
-export function belowContent(scene: readonly SceneElement[]) {
+/** Account for connectors drawn right-to-left or bottom-to-top, whose
+ * local points can be negative despite their positive width and height. */
+export function contentBounds(scene: readonly SceneElement[]) {
   let left = Infinity
+  let top = Infinity
   let bottom = -Infinity
   for (const el of scene) {
     if (el.isDeleted) continue
-    const width = Number(el.width ?? 0)
-    const height = Number(el.height ?? 0)
+    let x = Number(el.x ?? 0)
+    let y = Number(el.y ?? 0)
+    let width = Number(el.width ?? 0)
+    let height = Number(el.height ?? 0)
+    if (Array.isArray(el.points) && el.points.length) {
+      let x1 = 0,
+        y1 = 0,
+        x2 = 0,
+        y2 = 0
+      for (const point of el.points) {
+        if (
+          !Array.isArray(point) ||
+          typeof point[0] !== "number" ||
+          typeof point[1] !== "number"
+        )
+          continue
+        x1 = Math.min(x1, point[0])
+        y1 = Math.min(y1, point[1])
+        x2 = Math.max(x2, point[0])
+        y2 = Math.max(y2, point[1])
+      }
+      x += x1
+      y += y1
+      width = x2 - x1
+      height = y2 - y1
+    }
     const angle = Number(el.angle ?? 0)
     const sin = Math.abs(Math.sin(angle))
     const cos = Math.abs(Math.cos(angle))
     const w = Math.abs(width)
     const h = Math.abs(height)
-    left = Math.min(left, Number(el.x) + (width - w * cos - h * sin) / 2)
-    bottom = Math.max(bottom, Number(el.y) + (height + h * cos + w * sin) / 2)
+    left = Math.min(left, x + (width - w * cos - h * sin) / 2)
+    top = Math.min(top, y + (height - h * cos - w * sin) / 2)
+    bottom = Math.max(bottom, y + (height + h * cos + w * sin) / 2)
   }
-  return bottom === -Infinity ? { x: 0, y: 0 } : { x: left, y: bottom + 64 }
+  return bottom === -Infinity ? null : { left, top, bottom }
+}
+
+export function belowContent(scene: readonly SceneElement[]) {
+  const bounds = contentBounds(scene)
+  return bounds ? { x: bounds.left, y: bounds.bottom + 64 } : { x: 0, y: 0 }
 }
 
 /** One pass through the existing image planner for placements and grid.

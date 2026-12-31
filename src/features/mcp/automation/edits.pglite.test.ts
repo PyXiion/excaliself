@@ -519,6 +519,118 @@ test("a full Room queue signals a safe retry without reserving a key", async () 
   })
 })
 
+function block(id: string, label: string) {
+  return {
+    id,
+    summary: label,
+    idempotencyKey: `add-${label}`,
+    add: [
+      {
+        type: "rectangle",
+        id: "a",
+        label,
+        x: -230,
+        y: 10,
+        width: 178,
+        height: 82,
+      },
+      {
+        type: "rectangle",
+        id: "b",
+        label: "Next",
+        x: 50,
+        y: 10,
+        width: 178,
+        height: 82,
+      },
+      { type: "arrow", from: "a", to: "b" },
+    ],
+  }
+}
+
+test("parallel appends reuse local refs in distinct blocks and replay their native ids", async () => {
+  const { id } = await twoCards("append-test")
+  const original = await stored(id)
+  const one = block(id, "Review"),
+    two = block(id, "Prototype")
+  const [a, b] = await Promise.all([
+    invoke("append_drawing", one, first),
+    invoke("append_drawing", two, second),
+  ])
+  expect(a.createdIds).toHaveLength(3)
+  expect(new Set([...a.createdIds, ...b.createdIds]).size).toBe(6)
+  const { elements } = await stored(id)
+  expect(elements.slice(0, 2)).toEqual(original.elements)
+  const edges = []
+  for (const receipt of [a, b]) {
+    const objects = elements.filter((el) => receipt.createdIds.includes(el.id))
+    expect(objects.map((el) => el.type)).toEqual([
+      "rectangle",
+      "rectangle",
+      "arrow",
+    ])
+    const [left, right, arrow] = objects
+    expect(arrow.startBinding).toMatchObject({ elementId: left.id })
+    expect(arrow.endBinding).toMatchObject({ elementId: right.id })
+    expect(Number(right.x) - Number(left.x)).toBe(280)
+    expect(Number(left.y)).toBeGreaterThan(104)
+    edges.push([Number(left.y), Number(left.y) + Number(left.height)])
+    const sel = await invoke("inspect_drawing", {
+      id,
+      elementIds: receipt.createdIds,
+    })
+    expect(sel.selection).toContain(receipt === a ? "Review" : "Prototype")
+  }
+  edges.sort((a, b) => a[0] - b[0])
+  expect(edges[1][0]).toBeGreaterThan(edges[0][1])
+  expect(await invoke("append_drawing", one, first)).toEqual({
+    ...a,
+    replayed: true,
+  })
+  expect((await stored(id)).elements).toEqual(elements)
+  await expect(
+    invoke("append_drawing", { ...one, summary: "Another" }),
+  ).rejects.toThrow("KEY_REUSED")
+})
+
+test("append is additive, isolated from existing bindings and restricted to service editors", async () => {
+  const { id, revision } = await create("append-only")
+  const args = { id, summary: "Isolated", idempotencyKey: "only-new", gallery }
+  for (const extra of [
+    { change: [{ id: "start", x: 300 }] },
+    { remove: ["start"] },
+    { baseRevision: revision },
+    {
+      add: [
+        { type: "rectangle", id: "new" },
+        { type: "arrow", from: "start", to: "new" },
+      ],
+    },
+    { embeds: [] },
+  ])
+    await expect(
+      invoke("append_drawing", { ...args, ...extra }),
+    ).rejects.toThrow()
+  for (const client of [
+    await agent("Reader", "studio", "import"),
+    await agent("Wrong space", "other"),
+  ])
+    await expect(invoke("append_drawing", args, client.token)).rejects.toThrow()
+  expect((await invoke("inspect_drawing", { id })).revision).toBe(revision)
+  const result = await invoke("append_drawing", {
+    ...args,
+    brief: {
+      title: "Photo studio",
+      sections: [{ title: "Guests", items: ["First robot"] }],
+    },
+  })
+  expect(result.images).toBe(1)
+  const after = await stored(id)
+  expect(after.elements[0].x).toBe(10)
+  expect(after.search).toContain("Photo studio")
+  expect((await invoke("inspect_drawing", { id })).missingImages).toBe(0)
+})
+
 test("a live member receives scoped MCP cursors through the real Room encoder and browser decoder", async () => {
   const { id, revision } = await create("presence")
   const seen: AgentActivity[] = []

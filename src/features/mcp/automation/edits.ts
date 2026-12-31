@@ -43,6 +43,7 @@ import { MAX_ELEMENTS, SceneInputError } from "../scene/skeleton"
 import { cursorId, editInput } from "../tool-definitions"
 import { ToolRefused } from "../tool-error"
 import { activityFor, editKind } from "./activity"
+import { placeAppend } from "./append"
 import {
   describeScene,
   identifier,
@@ -89,6 +90,12 @@ export const commitInput = serviceEditInput.extend({
       "Whole drawing revision, or selectionRevision for a change-only edit targeting exactly the selected ids. Both are available without a preview.",
     ),
 })
+export const appendInput = serviceEditInput
+  .omit({ change: true, remove: true })
+  .extend({
+    summary: writeFields.summary,
+    idempotencyKey: key,
+  })
 export const rollbackInput = z.strictObject({
   id: identifier,
   cursorId,
@@ -98,7 +105,10 @@ export const rollbackInput = z.strictObject({
   ...writeFields,
 })
 
-type Request = z.infer<typeof commitInput> | z.infer<typeof rollbackInput>
+type Request =
+  | z.infer<typeof commitInput>
+  | z.infer<typeof rollbackInput>
+  | (z.infer<typeof appendInput> & { appendOnly: true })
 type Inverse = {
   originals: SceneElement[]
   additions: string[]
@@ -169,6 +179,23 @@ export async function planServiceEdit(
     files: pictures.files,
     descriptions: [...pictures.changes, ...plan.changes],
   }
+}
+
+async function planAppend(
+  tx: Tx,
+  current: SceneElement[],
+  input: z.infer<typeof appendInput>,
+) {
+  const block = await planServiceEdit(tx, [], {
+    ...input,
+    change: [],
+    remove: [],
+  })
+  const changes = atTop(current, placeAppend(current, block.changes))
+  const after = withEdit(current, changes)
+  if (exceedsRoomLimits(current, after))
+    throw new SceneInputError("This append exceeds the drawing limit.")
+  return { changes, after, files: block.files }
 }
 
 async function inverse(
@@ -335,7 +362,7 @@ export async function writeServiceEdit(
   client: ServiceClient,
   input: Request,
 ) {
-  const { id, baseRevision, summary } = input
+  const { id, summary } = input
   const space = client.spaceIds[0]
   if (client.serviceRole !== "edit" || space === PRIVATE_SPACE)
     throw new ToolRefused("Service editing unavailable.")
@@ -351,6 +378,7 @@ export async function writeServiceEdit(
     .where(visible)
   if (!found) throw new ToolRefused("Drawing not found.")
   const rollback = "changeId" in input
+  const append = "appendOnly" in input
   const kind = rollback ? "rollback" : "edit"
   // A retry can be picked up by another worker on this same connection.
   // Cursor routing never changes the operation identity or undo payload.
@@ -379,17 +407,28 @@ export async function writeServiceEdit(
       // A client can narrow the precondition, never the Room/storage invariant.
       const beforeRevision = sceneRevision(current)
       if (sceneRevision(persisted) !== beforeRevision) throw conflict()
-      const covered = rollback ? null : checkedSelection(current, input)
-      if (!covered && beforeRevision !== baseRevision) throw conflict()
+      const covered =
+        rollback || append ? null : checkedSelection(current, input)
+      if (!append && !covered && beforeRevision !== input.baseRevision)
+        throw conflict()
       const { changes, after, files } = rollback
         ? await reverse(tx, space, current, input)
-        : await planServiceEdit(tx, current, input)
+        : append
+          ? await planAppend(tx, current, input)
+          : await planServiceEdit(tx, current, input)
       // Even a future planner must not update an existing unguarded object.
-      if (covered) {
-        const existing = new Set(current.map((el) => el.id))
-        if (changes.some((el) => existing.has(el.id) && !covered.has(el.id)))
-          throw conflict()
-      }
+      const existingIds = new Set(current.map((el) => el.id))
+      if (
+        covered &&
+        changes.some((el) => existingIds.has(el.id) && !covered.has(el.id))
+      )
+        throw conflict()
+      // Labels are changed through the parent. Return only addressable ids.
+      const createdIds = rollback
+        ? []
+        : changes
+            .filter((el) => !existingIds.has(el.id) && !el.containerId)
+            .map((el) => el.id)
       const undo = rollback
         ? null
         : JSON.stringify(await inverse(tx, id, current, changes))
@@ -412,6 +451,7 @@ export async function writeServiceEdit(
         summary,
         kind,
         beforeRevision,
+        createdIds: createdIds.length ? createdIds : null,
         ...describeScene(after),
         undo,
         rollbackOf: rollback ? input.changeId : null,
@@ -424,7 +464,7 @@ export async function writeServiceEdit(
           client,
           id,
           space,
-          rollback ? "rollback" : editKind(input),
+          rollback ? "rollback" : append ? "add" : editKind(input),
           changes,
           worker,
         ),

@@ -7,6 +7,7 @@ import { reviewScene } from "../review/review"
 import { toolDefinitions } from "../tool-definitions"
 import { previewTargets } from "./activity"
 import {
+  appendInput,
   commitInput,
   planServiceEdit,
   rollbackInput,
@@ -105,6 +106,21 @@ export function registerServiceTools(
     (input) =>
       resultOf(async () => ({
         ...(await writeServiceEdit(db, client, input)),
+        url: url(input.id),
+      })),
+  )
+  server.registerTool(
+    "append_drawing",
+    {
+      title: "Append an independent block",
+      description:
+        "Edit service only. Add a self-contained diagram, brief, images or gallery below the latest content. Coordinates are local to this new block. Connect only shapes in this request. No existing element can change. No baseRevision or preview is required. Returns createdIds. On a timeout retry the identical input and key.",
+      inputSchema: appendInput,
+      annotations: { ...write, destructiveHint: false },
+    },
+    (input) =>
+      resultOf(async () => ({
+        ...(await writeServiceEdit(db, client, { ...input, appendOnly: true })),
         url: url(input.id),
       })),
   )

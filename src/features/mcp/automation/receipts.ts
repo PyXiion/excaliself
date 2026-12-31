@@ -76,7 +76,12 @@ export function describeScene(elements: readonly SceneElement[]) {
 
 type Stats = ReturnType<typeof describeScene>
 type Change = typeof drawingChanges.$inferInsert
-type Receipt = Stats & { id: string; changeId: string; space: string }
+type Receipt = Stats & {
+  id: string
+  changeId: string
+  space: string
+  createdIds?: string[]
+}
 
 export function requestFor(
   client: Client,
@@ -121,6 +126,7 @@ export async function reserve(
     .select({
       id: drawingChanges.drawingId,
       changeId: drawingChanges.id,
+      createdIds: drawingChanges.createdIds,
       space: drawingChanges.space,
       revision: drawingChanges.revision,
       elements: drawingChanges.elements,
@@ -141,7 +147,9 @@ export async function reserve(
     throw new ToolRefused(
       "REPLAY_UNAVAILABLE: the original drawings are no longer available. Nothing was recreated.",
     )
-  return rows
+  return rows.map(({ createdIds, ...row }) =>
+    createdIds ? { ...row, createdIds } : row,
+  )
 }
 
 export async function recordChange(
@@ -171,8 +179,16 @@ export async function recordChange(
     credentialId: client.credentialId,
     client: client.client,
   })
-  const { drawingId, space, revision, elements, images } = change
-  return { id: drawingId, space, changeId: id, revision, elements, images }
+  const { drawingId, space, revision, elements, images, createdIds } = change
+  return {
+    id: drawingId,
+    space,
+    changeId: id,
+    revision,
+    elements,
+    images,
+    ...(createdIds && { createdIds }),
+  }
 }
 
 export async function history(
