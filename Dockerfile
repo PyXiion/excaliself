@@ -2,14 +2,20 @@
 # platform and multi-arch images only differ in the runner's base layer.
 FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
 
-RUN npm install -g pnpm@11.14.0
+# An optional private CA for dependency downloads is mounted only during
+# those steps. Normal builds use Node's default trust store.
+RUN --mount=type=secret,id=registry_ca \
+    if [ -s /run/secrets/registry_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/registry_ca; fi && \
+    npm install -g pnpm@11.14.0
 
 WORKDIR /app
 
 # A release changes package.json's version without changing dependencies.
 # Keep the download layer reusable, then validate the real manifest offline.
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm fetch
+RUN --mount=type=secret,id=registry_ca \
+    if [ -s /run/secrets/registry_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/registry_ca; fi && \
+    pnpm fetch
 COPY package.json ./
 RUN pnpm install --offline --frozen-lockfile
 

@@ -1,0 +1,9 @@
+# Optional build-only CA for registries behind a trusted HTTPS proxy.
+services:
+  excaliself:
+    build:
+      secrets:
+        - registry_ca
+secrets:
+  registry_ca:
+    file: ${EXCALISELF_BUILD_CA:?Set an absolute path to the trusted CA bundle}
