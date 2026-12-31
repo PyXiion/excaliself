@@ -1,5 +1,14 @@
 import { createHash, randomUUID } from "node:crypto"
-import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm"
+import {
+  and,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  ne,
+  notInArray,
+  sql,
+} from "drizzle-orm"
 import { z } from "zod"
 import type { Db } from "@/db"
 import { automationRequests, drawingChanges, drawings } from "@/db/schema"
@@ -14,6 +23,11 @@ import type { Tx } from "@/features/folders/tree-lock"
 import { editableBy, visibleLiveTo } from "@/features/spaces/access"
 import { SceneInputError } from "../scene/skeleton"
 import { ToolRefused } from "../tool-error"
+
+export const conflict = () =>
+  new ToolRefused(
+    "REVISION_CONFLICT: reread the affected content and replan. Do not substitute a newer revision without checking the changes.",
+  )
 
 export type Client = {
   id: string
@@ -162,13 +176,38 @@ export async function recordChange(
 ): Promise<Receipt> {
   const id = randomUUID()
   if (change.kind !== "import") {
+    // Keep up to 16 small guarded inverses in this Space. A large inverse
+    // (including restored image bytes) only survives until the next write.
+    // A successful rollback consumes its own inverse even when it was older.
+    const keep = await tx
+      .select({ id: drawingChanges.id })
+      .from(drawingChanges)
+      .where(
+        and(
+          eq(drawingChanges.drawingId, change.drawingId),
+          eq(drawingChanges.space, change.space),
+          isNotNull(drawingChanges.undoRevision),
+          isNotNull(drawingChanges.undo),
+          change.rollbackOf
+            ? ne(drawingChanges.id, change.rollbackOf)
+            : undefined,
+        ),
+      )
+      .orderBy(desc(drawingChanges.createdAt), desc(drawingChanges.id))
+      .limit(change.undoRevision ? 15 : 16)
     await tx
       .update(drawingChanges)
-      .set({ undo: null })
+      .set({ undo: null, undoRevision: null })
       .where(
         and(
           eq(drawingChanges.drawingId, change.drawingId),
           isNotNull(drawingChanges.undo),
+          keep.length
+            ? notInArray(
+                drawingChanges.id,
+                keep.map((row) => row.id),
+              )
+            : undefined,
         ),
       )
   }

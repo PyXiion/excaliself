@@ -631,6 +631,206 @@ test("append is additive, isolated from existing bindings and restricted to serv
   expect((await invoke("inspect_drawing", { id })).missingImages).toBe(0)
 })
 
+function undoRequest(receipt: {
+  id: string
+  revision: string
+  changeId: string
+}) {
+  return {
+    id: receipt.id,
+    baseRevision: receipt.revision,
+    changeId: receipt.changeId,
+    idempotencyKey: `undo-${receipt.changeId}`,
+    summary: "Undo one independent operation",
+  }
+}
+
+test("each connection can reverse its own earlier operation after an unrelated edit, with atomic replay", async () => {
+  const { id } = await twoCards("selective-undo")
+  const [left, right] = await Promise.all([
+    selectionEdit(id, "left", 35),
+    selectionEdit(id, "right", 779, second),
+  ])
+  const a = await invoke("commit_drawing_edit", left)
+  const b = await invoke("commit_drawing_edit", right, second)
+  await expect(
+    invoke("rollback_drawing_edit", undoRequest(a), second),
+  ).rejects.toThrow("ROLLBACK_UNAVAILABLE")
+  const undone = await invoke("rollback_drawing_edit", undoRequest(a))
+  const { elements } = await stored(id)
+  expect(elements[0]).toMatchObject({ id: "left", x: 10, version: 3 })
+  expect(elements[1]).toMatchObject({ id: "right", x: 779, version: 2 })
+  const again = await invoke("rollback_drawing_edit", undoRequest(a))
+  expect(again).toEqual({ ...undone, replayed: true })
+  const { changes } = await invoke("drawing_history", { id })
+  expect(changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ changeId: a.changeId, hasInverse: false }),
+      expect.objectContaining({ changeId: b.changeId, hasInverse: true }),
+      expect.objectContaining({
+        changeId: undone.changeId,
+        beforeRevision: b.revision,
+        rollbackOf: a.changeId,
+      }),
+    ]),
+  )
+  await invoke("rollback_drawing_edit", undoRequest(b), second)
+  expect((await stored(id)).elements.map((el) => el.x)).toEqual([10, 450])
+  await expect(
+    invoke("rollback_drawing_edit", {
+      ...undoRequest(a),
+      idempotencyKey: "consumed-undo",
+    }),
+  ).rejects.toThrow()
+})
+
+test("undo of an earlier append only removes its block and respects a later binding", async () => {
+  const { id } = await create("append-undo")
+  const one = block(id, "Start")
+  const two = block(id, "Finish")
+  const a = await invoke("append_drawing", one)
+  const b = await invoke("append_drawing", two, second)
+  const prior = (await stored(id)).elements.filter((el) =>
+    b.createdIds.includes(el.id),
+  )
+  const reversal = await invoke("rollback_drawing_edit", undoRequest(a))
+  const after = await stored(id)
+  expect(after.elements.filter((el) => !el.isDeleted)).toHaveLength(6)
+  expect(after.elements.filter((el) => b.createdIds.includes(el.id))).toEqual(
+    prior,
+  )
+  expect(after.search).not.toContain("Start")
+  expect(after.search).toContain("Finish")
+  expect(await invoke("append_drawing", one)).toEqual({ ...a, replayed: true })
+  await invoke("commit_drawing_edit", {
+    id,
+    baseRevision: reversal.revision,
+    add: [{ type: "arrow", from: "start", to: b.createdIds[0] }],
+    summary: "Link to the second block",
+    idempotencyKey: "link-finish",
+  })
+  await expect(
+    invoke("rollback_drawing_edit", undoRequest(b), second),
+  ).rejects.toThrow("REVISION_CONFLICT")
+  expect(
+    (await stored(id)).elements.filter((el) => !el.isDeleted),
+  ).toHaveLength(7)
+})
+
+test("a stale guarded inverse cannot replace a later edit of the same object", async () => {
+  const { id } = await create("undo-overlap")
+  const a = await invoke(
+    "commit_drawing_edit",
+    await selectionEdit(id, "start", 20),
+  )
+  const b = await invoke(
+    "commit_drawing_edit",
+    await selectionEdit(id, "start", 30, second),
+    second,
+  )
+  await expect(invoke("rollback_drawing_edit", undoRequest(a))).rejects.toThrow(
+    "REVISION_CONFLICT",
+  )
+  expect((await stored(id)).elements[0].x).toBe(30)
+  await invoke("rollback_drawing_edit", undoRequest(b), second)
+  // Even if coordinates look the same, the version has advanced.
+  await expect(invoke("rollback_drawing_edit", undoRequest(a))).rejects.toThrow(
+    "REVISION_CONFLICT",
+  )
+  expect((await stored(id)).elements[0].x).toBe(20)
+})
+
+test("bounded independent undo never prunes history or idempotent receipts", async () => {
+  const { id } = await create("undo-bound")
+  const firstAppend = block(id, "Limit0")
+  const firstReceipt = await invoke("append_drawing", firstAppend)
+  for (let i = 1; i < 18; i++)
+    await invoke("append_drawing", block(id, `Limit${i}`))
+  const rows = await db
+    .select()
+    .from(drawingChanges)
+    .where(eq(drawingChanges.drawingId, id))
+  expect(rows).toHaveLength(19)
+  expect(rows.filter((row) => row.undoRevision && row.undo)).toHaveLength(16)
+  expect(rows.find((row) => row.id === firstReceipt.changeId)).toMatchObject({
+    undo: null,
+    undoRevision: null,
+  })
+  expect(await invoke("append_drawing", firstAppend)).toEqual({
+    ...firstReceipt,
+    replayed: true,
+  })
+  await expect(
+    invoke("rollback_drawing_edit", undoRequest(firstReceipt)),
+  ).rejects.toThrow()
+}, 15000)
+
+test("optional visual previews expose the scoped precondition only for change-only edits", async () => {
+  const { id, revision } = await create("preview-scope")
+  const edit = await selectionEdit(id, "start", 421)
+  const preview = await invoke("preview_drawing_edit", {
+    id,
+    change: edit.change,
+  })
+  expect(preview).toMatchObject({
+    saved: false,
+    baseRevision: revision,
+    selectionRevision: edit.baseRevision,
+  })
+  const mixed = await invoke("preview_drawing_edit", {
+    id,
+    change: edit.change,
+    gallery,
+  })
+  expect(mixed).not.toHaveProperty("selectionRevision")
+  expect((await invoke("inspect_drawing", { id })).revision).toBe(revision)
+})
+
+test("large inverse uses strict undo and expires on the next independent edit", async () => {
+  const result = await invoke("import_batch", {
+    space: "studio",
+    idempotencyKey: "large-inverse",
+    drawings: [
+      {
+        name: "Large original",
+        scene: {
+          elements: [
+            {
+              type: "rectangle",
+              id: "large",
+              x: 1,
+              y: 2,
+              width: 90,
+              height: 42,
+              customData: { note: "a".repeat(66000) },
+            },
+          ],
+        },
+      },
+    ],
+  })
+  const { id } = result.drawings[0]
+  const receipt = await invoke(
+    "commit_drawing_edit",
+    await selectionEdit(id, "large", 60),
+  )
+  const [row] = await db
+    .select()
+    .from(drawingChanges)
+    .where(eq(drawingChanges.id, receipt.changeId))
+  expect(row.undo?.length).toBeGreaterThan(65536)
+  expect(row.undoRevision).toBeNull()
+  await invoke("append_drawing", block(id, "Later"))
+  const [after] = await db
+    .select()
+    .from(drawingChanges)
+    .where(eq(drawingChanges.id, receipt.changeId))
+  expect(after.undo).toBeNull()
+  await expect(
+    invoke("rollback_drawing_edit", undoRequest(receipt)),
+  ).rejects.toThrow("REVISION_CONFLICT")
+})
+
 test("a live member receives scoped MCP cursors through the real Room encoder and browser decoder", async () => {
   const { id, revision } = await create("presence")
   const seen: AgentActivity[] = []

@@ -8,6 +8,7 @@ import { toolDefinitions } from "../tool-definitions"
 import { previewTargets } from "./activity"
 import {
   appendInput,
+  changeTargets,
   commitInput,
   planServiceEdit,
   rollbackInput,
@@ -16,6 +17,7 @@ import {
 } from "./edits"
 import { showAgent, whileRendering } from "./live"
 import { describeScene, safeError } from "./receipts"
+import { selectionSnapshot } from "./selection"
 import { readCurrent, resultOf } from "./tools"
 
 const write = {
@@ -80,8 +82,11 @@ export function registerServiceTools(
             view,
           }),
         )
+        const targets = changeTargets(input)
+        const scope = targets && selectionSnapshot(input.id, current, targets)
         return reviewResult(review, {
           saved: false,
+          ...(scope && { selectionRevision: scope.revision }),
           baseRevision: describeScene(current).revision,
           changes: plan.descriptions,
           url: url(input.id),
@@ -99,7 +104,7 @@ export function registerServiceTools(
     {
       title: "Commit an automated change",
       description:
-        "Service edit scope only. Writes immediately without a member proposal. Pass baseRevision from read_drawing or inspect_drawing, a summary and a new idempotencyKey. For change alone, use selectionRevision for those exact ids to avoid conflicts on unrelated edits. Use the whole revision for mixed changes, additions and removals. Preview is optional. On REVISION_CONFLICT, reread and replan. On a timeout retry the identical input and key. Check inspect_drawing and export_drawing after success.",
+        "Service edit scope only. Writes immediately without a member proposal. Pass baseRevision from read_drawing or inspect_drawing, a summary and a new idempotencyKey. For change alone, use selectionRevision for those exact ids to avoid conflicts on unrelated edits. Use the whole revision for mixed changes, additions and removals. Preview is optional. On REVISION_CONFLICT, reread and replan. On a timeout retry the identical input and key. Verify the result with inspect_drawing.",
       inputSchema: commitInput,
       annotations: write,
     },
@@ -127,9 +132,9 @@ export function registerServiceTools(
   server.registerTool(
     "rollback_drawing_edit",
     {
-      title: "Reverse the latest service edit",
+      title: "Reverse a service edit",
       description:
-        "Reverse the most recent service edit if the scene still has that exact revision. Supply its changeId and revision from drawing_history and a new key. Restores affected elements with new versions. Leaves a log entry. Cannot remove a drawing, reverse an import or undo a member's edit.",
+        "Use the original edit's changeId and full revision as baseRevision, with a new key. The latest unchanged service edit can be reversed. For recent small appends and selection changes, the same connection can also undo after unrelated edits if all affected objects and dependencies still match. Never substitute a later revision. Cannot reverse an import or undo a member's edit.",
       inputSchema: rollbackInput,
       annotations: write,
     },
