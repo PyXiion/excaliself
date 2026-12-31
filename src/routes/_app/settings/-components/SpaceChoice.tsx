@@ -63,7 +63,12 @@ export function ChoiceField<T extends string | number>({
           id={id}
           className="w-full min-w-0 *:data-[slot=select-value]:truncate"
         >
-          <SelectValue placeholder={m.settings_space_choose()} />
+          <SelectValue
+            placeholder={
+              items.find((item) => item.value === value)?.label ??
+              m.settings_space_choose()
+            }
+          />
         </SelectTrigger>
         <SelectContent>
           {items.map((item) => (

@@ -29,7 +29,8 @@ import {
   reserve,
 } from "./receipts"
 
-export const MAX_BATCH_BYTES = 32 * 1024 * 1024
+export { MAX_BATCH_BYTES } from "@/features/drawings/batch-files"
+
 const MAX_FILES = 1024
 
 const itemInput = z.strictObject({

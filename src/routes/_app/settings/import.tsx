@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { useDocumentTitle } from "@/lib/document-title"
 import { m } from "@/paraglide/messages"
+import { BatchImportSection } from "./-components/BatchImportSection"
 import { ImportFilesSection } from "./-components/ImportFilesSection"
 import { ImportSection } from "./-components/ImportSection"
 
@@ -13,6 +14,7 @@ function ImportPage() {
   useDocumentTitle(m.settings_nav_import(), { chrome: true })
   return (
     <div className="flex flex-col gap-8">
+      <BatchImportSection />
       <ImportSection />
       <ImportFilesSection />
     </div>

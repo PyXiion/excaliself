@@ -10,6 +10,7 @@ import {
   parseFileUpload,
   type RoomFile,
 } from "@/features/collab/room-files"
+import { MAX_GALLERY_IMAGE_BYTES } from "@/features/drawings/batch-files"
 import { bodyToBytes, bytesToDataUrl } from "@/features/drawings/file-bytes"
 import { baseElement, DEFAULT_STYLE, newId } from "./elements"
 import { coordinate, SceneInputError, size } from "./skeleton"
@@ -18,7 +19,7 @@ import { coordinate, SceneInputError, size } from "./skeleton"
  * Fixed, unlike the instance's `MAX_IMAGE_MB`: the 4 MB call leaves room for
  * no more.
  */
-export const MAX_IMAGE_BYTES = 2 * 1024 * 1024
+export const MAX_IMAGE_BYTES = MAX_GALLERY_IMAGE_BYTES
 
 // Excalidraw's DEFAULT_MAX_IMAGE_WIDTH_OR_HEIGHT, for a pasted image.
 const MAX_NATURAL_SIDE = 1440
