@@ -5,6 +5,7 @@ import {
   activate,
   dropCursor,
   finishMarks,
+  markAge,
   markAt,
   surfaceScale,
 } from "./agent-marks"
@@ -54,7 +55,8 @@ test("new batches are staggered, keep their agent colors and cannot be cleared b
     1,
     100,
   )
-  expect(first.marks[1].start).toBeGreaterThan(first.marks[0].start)
+  expect(markAge(first.marks[1], 125, false)).toBeLessThan(0)
+  expect(markAge(first.marks[0], 125, false)).toBe(25)
   const next = activate(first, { ...visit, agent: "bc3075000000" }, 2, 140)
   expect(next.marks[2].color).not.toBe(next.marks[0].color)
   expect(finishMarks(next, 1)).toEqual(next)
@@ -64,6 +66,19 @@ test("new batches are staggered, keep their agent colors and cannot be cleared b
   expect(state.marks.length).toBeLessThanOrEqual(24)
   expect(state.marks.at(-1)?.sequence).toBe(119)
   expect(activate(state, visit, 120, 8000).marks).toHaveLength(1)
+})
+
+test("a reduced-motion batch clears in one step without a trailing cascade", () => {
+  const { marks } = activate(
+    blank,
+    { ...visit, points: Array(6).fill(visit.points[0]) },
+    1,
+    100,
+  )
+  for (const mark of marks) {
+    expect(markAge(mark, 101, true)).toBe(1)
+    expect(markAt(mark.mark.mode, markAge(mark, 841, true), true)).toBeNull()
+  }
 })
 
 test("a short reveal yields to the actual canvas and reduced motion stays still", () => {

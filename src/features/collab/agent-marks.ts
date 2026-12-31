@@ -6,11 +6,15 @@ export type Mark = {
   color: string
   sequence: number
   start: number
+  delay: number
 }
 export type ActivityLayer = { cursors: ActiveCursor[]; marks: Mark[] }
 
 const MAX_MARKS = 24
 const STAGGER = 92
+// With reduced motion, the entire batch appears and clears as a single cue.
+export const markAge = (entry: Mark, now: number, reduced: boolean) =>
+  now - entry.start - (reduced ? 0 : entry.delay)
 const lifespan = (mode: AgentMark["mode"]) => (mode === "create" ? 1440 : 1170)
 
 /** A check often arrives a few milliseconds after a commit. It can move the
@@ -30,12 +34,15 @@ export function activate(
         mark,
         color: cursor.color,
         sequence,
-        start: now + added.length * STAGGER,
+        start: now,
+        delay: added.length * STAGGER,
       })
   }
   const marks = added.length
     ? [
-        ...layer.marks.filter((m) => now - m.start < lifespan(m.mark.mode)),
+        ...layer.marks.filter(
+          (m) => markAge(m, now, false) < lifespan(m.mark.mode),
+        ),
         ...added,
       ].slice(-MAX_MARKS)
     : layer.marks

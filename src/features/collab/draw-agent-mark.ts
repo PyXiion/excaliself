@@ -1,5 +1,5 @@
 import type { AgentMark } from "./agent-activity"
-import { type Mark, markAt } from "./agent-marks"
+import { type Mark, markAge, markAt } from "./agent-marks"
 import { type AgentCamera, sceneToScreen } from "./agent-motion"
 
 type View = AgentCamera & {
@@ -192,10 +192,10 @@ export function drawAgentMark(
   now: number,
   reduced: boolean,
 ) {
-  const age = now - entry.start
-  if (age < 0 && !reduced) return true
+  const age = markAge(entry, now, reduced)
+  if (age < 0) return true
   const { mark, color } = entry
-  const phase = markAt(mark.mode, Math.max(0, age), reduced)
+  const phase = markAt(mark.mode, age, reduced)
   if (!phase) return false
   ctx.save()
   if (mark.shape === "line") connector(ctx, mark, view, phase, color)
