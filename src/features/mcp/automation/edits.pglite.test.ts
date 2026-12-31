@@ -279,6 +279,34 @@ test("an opted-in OAuth connection can commit and undo, with a stable journal ac
   ).toMatchObject({ spaceIds: null })
 })
 
+test("service reads carry a revision for a direct commit without a PNG", async () => {
+  const { id, revision } = await create("direct-base")
+  const read = await invoke("read_drawing", { id })
+  expect(read).toContain(`revision: ${revision}`)
+  const args = {
+    id,
+    change: [{ id: "start", x: 121 }],
+    summary: "Align card",
+    idempotencyKey: "direct-move",
+  }
+  await expect(invoke("commit_drawing_edit", args)).rejects.toThrow()
+  const receipt = await invoke("commit_drawing_edit", {
+    ...args,
+    baseRevision: revision,
+  })
+  const inspected = await invoke("inspect_drawing", { id })
+  expect(inspected.revision).toBe(receipt.revision)
+  expect(inspected.revision).not.toBe(revision)
+  expect((await stored(id)).elements[0].x).toBe(121)
+  await expect(
+    invoke("commit_drawing_edit", {
+      ...args,
+      baseRevision: revision,
+      idempotencyKey: "direct-stale",
+    }),
+  ).rejects.toThrow("REVISION_CONFLICT")
+})
+
 test("a live member receives scoped MCP cursors through the real Room encoder and browser decoder", async () => {
   const { id, revision } = await create("presence")
   const seen: AgentActivity[] = []

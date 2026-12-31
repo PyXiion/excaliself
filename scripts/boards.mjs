@@ -26,8 +26,9 @@ node scripts/boards.mjs <command> [options]
   status --change PROPOSAL_ID
   commit --id ID --key KEY --revision REV --summary TEXT [--input EDIT.json] [PICTURE...]
   rollback --id ID --key KEY --revision REV --summary TEXT --change CHANGE_ID
-An edit file may contain add, change, remove, images or gallery. Pass --columns
-with local pictures. Preview first. Commit and rollback need an edit service.
+An edit file may contain add, change, remove, brief, images or gallery.
+Pass --columns with local pictures. Commit and rollback need an edit service.
+Use read or inspect for the revision. A service preview is optional.
 Import, commit and rollback verify the resulting revisions and images.
 Retry only the identical write with its original key and credential.`
 
@@ -206,6 +207,7 @@ async function localEdit(paths, opts) {
             "remove",
             "images",
             "gallery",
+            "brief",
             "libraryItems",
             "embeds",
           ].includes(k),

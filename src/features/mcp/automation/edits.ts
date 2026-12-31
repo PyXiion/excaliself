@@ -71,7 +71,7 @@ export const serviceEditInput = z.strictObject({
 
 const writeFields = {
   baseRevision: revisionSchema.describe(
-    "Current revision from inspect_drawing or preview_drawing_edit.",
+    "Current revision from read_drawing, inspect_drawing or an optional preview.",
   ),
   summary: identifier
     .trim()
@@ -341,7 +341,7 @@ export async function writeServiceEdit(
         describeScene(stored.elements).revision !== baseRevision
       )
         throw new ToolRefused(
-          "REVISION_CONFLICT: read the drawing, inspect_drawing and preview the revised change before retrying.",
+          "REVISION_CONFLICT: reread the drawing and replan the change before retrying.",
         )
       const { changes, after, files } = rollback
         ? await reverse(tx, space, current, input)

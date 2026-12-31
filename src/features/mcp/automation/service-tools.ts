@@ -36,7 +36,7 @@ export function registerServiceTools(
     {
       title: "Preview an automated change",
       description:
-        "Preview native diagram edits, a structured brief, image placements or a gallery. Nothing is saved. Check the PNG and issues, then use the returned baseRevision and the same change in commit_drawing_edit. Service edits do not support library placements or HTML.",
+        "Optional visual check of native diagram edits, a structured brief, image placements or a gallery. Nothing is saved. Check the PNG and issues, then use the returned baseRevision and the same change in commit_drawing_edit. Service edits do not support library placements or HTML.",
       inputSchema: serviceEditInput.extend({
         view: toolDefinitions.preview_drawing_edit.inputSchema.shape.view,
       }),
@@ -98,7 +98,7 @@ export function registerServiceTools(
     {
       title: "Commit an automated change",
       description:
-        "Service edit scope only. Writes immediately without a member proposal. Preview first. Provide the exact baseRevision, a summary and a new idempotencyKey. On REVISION_CONFLICT, read and preview again. On a timeout retry the identical input and key. Check inspect_drawing and export_drawing after success.",
+        "Service edit scope only. Writes immediately without a member proposal. Use the revision from read_drawing or inspect_drawing as baseRevision, a summary and a new idempotencyKey. Preview is optional. On REVISION_CONFLICT, reread and replan. On a timeout retry the identical input and key. Check inspect_drawing and export_drawing after success.",
       inputSchema: commitInput,
       annotations: write,
     },
