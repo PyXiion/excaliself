@@ -12,6 +12,7 @@ import {
 } from "./protocol"
 import {
   closeAllRooms,
+  commitRoomChange,
   createRoomRegistry,
   endLinkRoom,
   evictNonMembers,
@@ -2583,4 +2584,127 @@ test("an empty room whose write keeps failing retries less and less often, and n
     errors.mockRestore()
     vi.useRealTimers()
   }
+})
+
+test("a Room serializes before and after peer frames with a durable commit, even on disconnect", async () => {
+  const saved: SceneElement[][] = []
+  const registry = registryFrom(
+    async () => ({ elements: [], access: null, readable: true }),
+    async (_, scene) => {
+      saved.push(scene)
+    },
+  )
+  const peer = fakePeer("peer")
+  await joinRoom(registry, ROOM, peer, member("Ada"))
+  const original = element("a", 1)
+  const changed = element("a", 2)
+  const added = element("b", 1, { index: "a1" })
+  const before = receiveFromPeer(registry, ROOM, peer, sceneUpdate([original]))
+  let release!: () => void
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const commit = commitRoomChange(registry, ROOM, async (current) => {
+    expect(saved).toEqual([[original]])
+    expect(current).toEqual([original])
+    await barrier
+    return { result: "landed", changes: [changed] }
+  })
+  const after = receiveFromPeer(registry, ROOM, peer, sceneUpdate([added]))
+  const leaving = leaveRoom(registry, ROOM, peer)
+  await before
+  await vi.waitFor(() => expect(saved).toHaveLength(1))
+  expect(sceneIn(registry)).toEqual([original])
+  expect(framesOf(peer, "SCENE_UPDATE")).toEqual([])
+  release()
+  expect(await commit).toBe("landed")
+  await Promise.all([after, leaving])
+  expect(elementsOf(framesOf(peer, "SCENE_UPDATE")[0])).toEqual([changed])
+  expect(saved).toEqual([[original], [changed, added]])
+  expect(registry.rooms.size).toBe(0)
+})
+
+test("a closed drawing shares one load and a join waits for all preceding commits", async () => {
+  const load = vi.fn(async () => ({
+    elements: [],
+    access: null,
+    readable: true,
+  }))
+  const registry = emptyRegistry(load)
+  const changed = element("a", 1)
+  const second = element("a", 2)
+  const first = commitRoomChange(registry, ROOM, async () => ({
+    result: 1,
+    changes: [changed],
+  }))
+  const next = commitRoomChange(registry, ROOM, async (current) => {
+    expect(current).toEqual([changed])
+    return { result: 2, changes: [second] }
+  })
+  const peer = fakePeer("joined")
+  const joined = joinRoom(registry, ROOM, peer, member("Grace"))
+  await Promise.all([first, next, joined])
+  expect(load).toHaveBeenCalledOnce()
+  expect(elementsOf(framesOf(peer, "SCENE_INIT")[0])).toEqual([second])
+  expect(framesOf(peer, "SCENE_UPDATE")).toEqual([])
+  expect(await roomElements(registry, ROOM)).toEqual([second])
+  await leaveRoom(registry, ROOM, peer)
+  expect(registry.rooms.size).toBe(0)
+})
+
+test("storage errors never publish or poison a Room's next change", async () => {
+  const registry = emptyRegistry()
+  const broken = fakePeer("lost")
+  const listening = fakePeer("watching")
+  await joinRoom(registry, ROOM, broken, member("Lost"))
+  await joinRoom(registry, ROOM, listening, member("Grace"))
+  broken.send = () => {
+    throw new Error("disconnected")
+  }
+  await expect(
+    commitRoomChange(registry, ROOM, async () => {
+      throw new Error("transaction rolled back")
+    }),
+  ).rejects.toThrow("transaction rolled back")
+  expect(await roomElements(registry, ROOM)).toEqual([])
+  expect(framesOf(listening, "SCENE_UPDATE")).toEqual([])
+  const change = element("a", 1)
+  await commitRoomChange(registry, ROOM, async () => ({
+    result: true,
+    changes: [change],
+  }))
+  expect(elementsOf(framesOf(listening, "SCENE_UPDATE")[0])).toEqual([change])
+  await commitRoomChange(registry, ROOM, async () => ({ result: "replay" }))
+  expect(framesOf(listening, "SCENE_UPDATE")).toHaveLength(1)
+  await closeAllRooms(registry)
+  await expect(
+    commitRoomChange(registry, ROOM, async () => ({ result: true })),
+  ).rejects.toThrow("closing")
+})
+
+test("a failed human flush blocks a service commit, preserves the peer edit and retries it", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+  const save = vi
+    .fn<SceneSaver>()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(undefined)
+  const registry = registryFrom(
+    async () => ({ elements: [], access: null, readable: true }),
+    save,
+  )
+  const peer = fakePeer("peer")
+  await joinRoom(registry, ROOM, peer, member("Grace"))
+  const current = element("a", 1)
+  await receiveFromPeer(registry, ROOM, peer, sceneUpdate([current]))
+  const run = vi.fn(async () => ({ result: true }))
+  await expect(commitRoomChange(registry, ROOM, run)).rejects.toThrow(
+    "still saving",
+  )
+  expect(run).not.toHaveBeenCalled()
+  expect(await roomElements(registry, ROOM)).toEqual([current])
+  expect(await commitRoomChange(registry, ROOM, run)).toBe(true)
+  expect(run).toHaveBeenCalledWith([current])
+  await leaveRoom(registry, ROOM, peer)
+  expect(registry.rooms.size).toBe(0)
+  errors.mockRestore()
 })

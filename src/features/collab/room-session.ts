@@ -121,7 +121,11 @@ export type Room = {
   follows: Map<string, string>
   /** The reverse of `follows`. A leader with no followers has no entry. */
   followersByLeader: Map<string, Set<string>>
+  /** Scene gate. Reads, edits and lifecycle events wait for initial load and
+   * any earlier atomic service commits. Presence stays responsive. */
   loaded: Promise<void>
+  /** In-flight and queued commits keep even a closed drawing's Room alive. */
+  commits: number
   /** The scene, iterated in scene order. */
   elementsById: Map<string, SceneElement>
   /** The newest version in the scene. */
@@ -202,6 +206,7 @@ function ensureRoom(registry: RoomRegistry, roomId: string): Room {
     flushTimer: null,
     failedFlushes: 0,
     queuedWrites: 0,
+    commits: 0,
     flushing: Promise.resolve(),
   }
   registry.rooms.set(roomId, room)
@@ -248,7 +253,13 @@ function disarmFlush(room: Room) {
 
 /** Drops an empty, written Room. Also runs after writes: a leave can race one. */
 function reapIfIdle(registry: RoomRegistry, room: Room) {
-  if (room.seats.size > 0 || room.dirty || room.queuedWrites > 0) return
+  if (
+    room.seats.size > 0 ||
+    room.dirty ||
+    room.queuedWrites > 0 ||
+    room.commits > 0
+  )
+    return
   if (registry.rooms.get(room.id) !== room) return
   disarmFlush(room)
   registry.rooms.delete(room.id)
@@ -915,6 +926,11 @@ export async function leaveRoom(
 ) {
   const room = registry.rooms.get(roomId)
   if (!room?.seats.has(peer.id)) return
+  // A SCENE_UPDATE from this seat can still be queued behind a commit.
+  if (room.commits) {
+    await room.loaded
+    if (!room.seats.has(peer.id)) return
+  }
   forgetConnection(room, peer.id)
 
   // Last one out writes first. `reapIfIdle` keeps the Room on a rejoin or retry.
@@ -1050,6 +1066,75 @@ export async function roomElements(
   if (!room) return null
   await room.loaded
   return registry.rooms.get(roomId) === room ? sceneOf(room) : null
+}
+
+/**
+ * The Room is still the sole writer. Queue synchronously on the same promise
+ * scene frames already await, including for a drawing with no open sockets.
+ * The caller checks edit access before entering, then checks access and the
+ * exact stored revision in its transaction. Only a durable delta goes live.
+ * No fake seat, proposal or acknowledgement is involved.
+ */
+export function commitRoomChange<T>(
+  registry: RoomRegistry,
+  roomId: string,
+  transact: (current: SceneElement[]) => Promise<{
+    result: T
+    changes?: SceneElement[]
+    envelope?: Record<string, unknown>
+  }>,
+): Promise<T> {
+  if (registry.closing) return Promise.reject(new Error("Server closing"))
+  const room = ensureRoom(registry, roomId)
+  if (room.commits >= 8) return Promise.reject(new Error("Drawing busy"))
+  room.commits++
+  // A peer joining during the commit will get the new scene in SCENE_INIT.
+  const seated = [...room.seats.values()]
+  const job = room.loaded
+    .then(async () => {
+      if (!room.saveState || registry.rooms.get(roomId) !== room)
+        throw new Error("Drawing unavailable")
+      await finishRoomWrite(registry, room)
+      if (registry.closing || registry.rooms.get(roomId) !== room)
+        throw new Error("Drawing unavailable")
+      const { result, changes, envelope } = await transact(sceneOf(room))
+      if (changes?.length) {
+        // The planner keeps existing layers in place and appends new layers.
+        for (const element of changes) {
+          room.elementsById.set(element.id, element)
+          room.maxVersion = Math.max(room.maxVersion, element.version)
+        }
+        room.bytes = sceneBytes(sceneOf(room))
+        if (envelope) room.saveState.envelope = envelope
+        room.saveState.sweptAt = 0
+        const now = registry.now()
+        const frame = frameOf(
+          sceneUpdate(changes.filter((el) => isSyncableElement(el, now))),
+        )
+        for (const seat of seated) {
+          const { peer } = seat
+          if (room.seats.get(peer.id) !== seat) continue
+          try {
+            peer.send(frame)
+            closeIfBehind(room, peer)
+          } catch {
+            // A dead socket must not prevent delivery to the remaining seats.
+            // Scene checks repair dropped frames on a connection still alive.
+          }
+        }
+      }
+      return result
+    })
+    .finally(() => {
+      room.commits--
+      reapIfIdle(registry, room)
+    })
+  // A failed transaction rejects only its caller, never the next scene frame.
+  room.loaded = job.then(
+    () => {},
+    () => {},
+  )
+  return job
 }
 
 /** Whether a seat's member can open the drawing; never true for a guest. */
