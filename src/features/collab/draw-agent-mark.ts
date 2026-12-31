@@ -1,12 +1,10 @@
 import type { AgentMark } from "./agent-activity"
 import { type Mark, markAt } from "./agent-marks"
+import { type AgentCamera, sceneToScreen } from "./agent-motion"
 
-type View = {
+type View = AgentCamera & {
   width: number
   height: number
-  scrollX: number
-  scrollY: number
-  zoom: { value: number }
 }
 type Phase = NonNullable<ReturnType<typeof markAt>>
 type Context = CanvasRenderingContext2D
@@ -92,8 +90,10 @@ function objectMark(
   color: string,
 ) {
   const z = view.zoom.value
-  const x = (mark.x + mark.width / 2 + view.scrollX) * z
-  const y = (mark.y + mark.height / 2 + view.scrollY) * z
+  const { x, y } = sceneToScreen(
+    { x: mark.x + mark.width / 2, y: mark.y + mark.height / 2 },
+    view,
+  )
   const size = Math.hypot(mark.width, mark.height) * z
   const radius = size / 2 + 28
   if (
@@ -166,8 +166,7 @@ function connector(
     lastX = 0,
     lastY = 0
   for (const [i, point] of mark.path.entries()) {
-    const x = (point.x + view.scrollX) * view.zoom.value
-    const y = (point.y + view.scrollY) * view.zoom.value
+    const { x, y } = sceneToScreen(point, view)
     if (i === 0) path.moveTo(x, y)
     else {
       path.lineTo(x, y)

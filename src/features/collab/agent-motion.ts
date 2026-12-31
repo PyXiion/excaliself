@@ -2,10 +2,19 @@ import type { AgentActivity, AgentPoint } from "./agent-activity"
 
 // Coordinates stay in scene space until each frame so the pointer follows
 // the viewport without moving the viewer's camera.
-type View = { scrollX: number; scrollY: number; zoom: { value: number } }
-const screen = (point: AgentPoint, view: View) => ({
+export type AgentCamera = {
+  scrollX: number
+  scrollY: number
+  zoom: { value: number }
+}
+export const sceneToScreen = (point: AgentPoint, view: AgentCamera) => ({
   x: (point.x + view.scrollX) * view.zoom.value,
   y: (point.y + view.scrollY) * view.zoom.value,
+})
+
+export const screenToScene = (point: AgentPoint, view: AgentCamera) => ({
+  x: point.x / view.zoom.value - view.scrollX,
+  y: point.y / view.zoom.value - view.scrollY,
 })
 
 const IN = 230
@@ -20,7 +29,7 @@ const clamp = (t: number) => Math.min(1, Math.max(0, t))
 
 export function motionAt(
   points: AgentPoint[],
-  view: View,
+  view: AgentCamera,
   elapsed: number,
   reduced: boolean,
   previous?: AgentPoint,
@@ -29,7 +38,7 @@ export function motionAt(
     return elapsed >= TAIL
       ? null
       : {
-          ...screen(points[points.length - 1], view),
+          ...sceneToScreen(points[points.length - 1], view),
           opacity: 1,
           ring: 0,
           angle: 0,
@@ -38,8 +47,8 @@ export function motionAt(
   // last drawn scene point, even if the viewer panned or zoomed meanwhile.
   const entry = previous ? 370 : IN
   if (previous && elapsed < entry) {
-    const from = screen(previous, view)
-    const to = screen(points[0], view)
+    const from = sceneToScreen(previous, view)
+    const to = sceneToScreen(points[0], view)
     const t = smooth(clamp(elapsed / entry))
     const dx = to.x - from.x,
       dy = to.y - from.y
@@ -58,8 +67,8 @@ export function motionAt(
   const time = Math.max(0, elapsed - entry)
   const index = Math.min(points.length - 1, Math.floor(time / STEP))
   const local = time - index * STEP
-  const from = screen(points[index], view)
-  const to = screen(points[index + 1] ?? points[index], view)
+  const from = sceneToScreen(points[index], view)
+  const to = sceneToScreen(points[index + 1] ?? points[index], view)
   const enter = 1 - (1 - clamp(elapsed / IN)) ** 3
   const t = smooth(clamp((local - REST) / MOVE))
   const dx = to.x - from.x,

@@ -4,6 +4,8 @@ import {
   type Badge,
   motionAt,
   placeBadge,
+  sceneToScreen,
+  screenToScene,
   showActivity,
   visibleTip,
 } from "./agent-motion"
@@ -13,6 +15,17 @@ const points = [
   { x: 100, y: 200 },
 ]
 const view = { scrollX: 5, scrollY: -8, zoom: { value: 2 } }
+
+test("a retarget keeps the same scene point across fractional camera changes", () => {
+  const point = { x: -240.25, y: 107.375 }
+  const first = { scrollX: 15.5, scrollY: -56.62, zoom: { value: 0.35 } }
+  const next = { scrollX: 61.5, scrollY: -80.01, zoom: { value: 2.125 } }
+  const previous = screenToScene(sceneToScreen(point, first), first)
+  const tip = motionAt(points, next, 0, false, previous)
+  const mark = sceneToScreen(point, next)
+  expect(tip?.x).toBeCloseTo(mark.x, 7)
+  expect(tip?.y).toBeCloseTo(mark.y, 7)
+})
 
 test("motion pauses at real scene coordinates, follows the current camera and fades", () => {
   expect(motionAt(points, view, 0, false)?.opacity).toBe(0)

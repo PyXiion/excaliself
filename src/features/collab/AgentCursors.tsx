@@ -22,6 +22,7 @@ import {
   type Badge,
   motionAt,
   placeBadge,
+  screenToScene,
   visibleTip,
 } from "./agent-motion"
 
@@ -144,10 +145,7 @@ function AgentCursor({
         finish(cursor.sequence)
         return
       }
-      lastPoint.current = {
-        x: state.x / view.zoom.value - view.scrollX,
-        y: state.y / view.zoom.value - view.scrollY,
-      }
+      lastPoint.current = screenToScene(state, view)
       const { opacity, ring: progress } = state
       const pointer = visibleTip(state, view)
       const { angle, edge } = pointer
