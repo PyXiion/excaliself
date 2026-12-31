@@ -263,13 +263,21 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     return drawing
   }
 
+  type FoundDrawing = Pick<
+    typeof drawings.$inferSelect,
+    "name" | "data" | "space" | "folderId" | "updatedAt"
+  > & {
+    openThreads?: number
+    live: Awaited<ReturnType<typeof roomElements>>
+  }
+
   /** Check visibility on both sides of the Room wait. A commit on a drawing
    * with no browsers can finish and reap its temporary Room during the wait.
    * Read stored data only afterwards, so that fallback sees the commit. */
   const findDrawing = async (
     id: string,
     { includeOpenThreads = false } = {},
-  ) => {
+  ): Promise<FoundDrawing> => {
     const { space } = await selectDrawing(id, { space: drawings.space })
     const live = await roomElements(rooms, id)
     const drawing = await selectDrawing(id, {
@@ -285,7 +293,6 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     return { ...drawing, live }
   }
 
-  type FoundDrawing = Awaited<ReturnType<typeof findDrawing>>
   const currentElements = ({ live, data }: FoundDrawing) => {
     const elements = live ?? parseSceneElements(data)
     if (!elements)
