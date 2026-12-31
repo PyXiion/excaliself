@@ -1096,6 +1096,13 @@ export function publishAgentActivity(
   }
 }
 
+/** The queue refused the operation before its transaction could start. */
+export class RoomBusyError extends Error {
+  constructor() {
+    super("Drawing busy")
+  }
+}
+
 /**
  * The Room is still the sole writer. Queue synchronously on the same promise
  * scene frames already await, including for a drawing with no open sockets.
@@ -1115,7 +1122,7 @@ export function commitRoomChange<T>(
 ): Promise<T> {
   if (registry.closing) return Promise.reject(new Error("Server closing"))
   const room = ensureRoom(registry, roomId)
-  if (room.commits >= 8) return Promise.reject(new Error("Drawing busy"))
+  if (room.commits >= 8) return Promise.reject(new RoomBusyError())
   room.commits++
   // A peer joining during the commit will get the new scene in SCENE_INIT.
   const seated = [...room.seats.values()]

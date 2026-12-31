@@ -22,6 +22,7 @@ import {
 } from "@/features/collab/protocol"
 import { rooms } from "@/features/collab/room-registry"
 import {
+  commitRoomChange,
   joinRoom,
   leaveRoom,
   type RoomPeer,
@@ -305,6 +306,38 @@ test("service reads carry a revision for a direct commit without a PNG", async (
       idempotencyKey: "direct-stale",
     }),
   ).rejects.toThrow("REVISION_CONFLICT")
+})
+
+test("a full Room queue signals a safe retry without reserving a key", async () => {
+  const { id, revision } = await create("queue-base")
+  const input = {
+    id,
+    baseRevision: revision,
+    idempotencyKey: "queue-key",
+    summary: "Retry queued edit",
+    change: [{ id: "start", x: 33 }],
+  }
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const writers = Array.from({ length: 8 }, () =>
+    commitRoomChange(rooms, id, async () => {
+      await hold
+      return { result: null }
+    }),
+  )
+  try {
+    await expect(invoke("commit_drawing_edit", input)).rejects.toThrow(
+      "DRAWING_BUSY",
+    )
+  } finally {
+    release()
+    await Promise.all(writers)
+  }
+  expect(await invoke("commit_drawing_edit", input)).toMatchObject({
+    replayed: false,
+  })
 })
 
 test("a live member receives scoped MCP cursors through the real Room encoder and browser decoder", async () => {

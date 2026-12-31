@@ -8,6 +8,7 @@ import type {
   ServiceRole,
 } from "@/features/access-tokens/tokens"
 import type { SceneElement } from "@/features/collab/protocol"
+import { RoomBusyError } from "@/features/collab/room-session"
 import { referencedFileIds } from "@/features/drawings/scene-write"
 import type { Tx } from "@/features/folders/tree-lock"
 import { editableBy, visibleLiveTo } from "@/features/spaces/access"
@@ -212,6 +213,8 @@ export async function history(
 /** The SDK forwards thrown messages. Never echo a database error or its
  * parameters, which may include a whole drawing or a service token hash. */
 export function safeError(error: unknown): string {
+  if (error instanceof RoomBusyError)
+    return "DRAWING_BUSY: wait briefly and retry the identical request with the same idempotencyKey."
   if (error instanceof ToolRefused || error instanceof SceneInputError)
     return error.message.slice(0, 1500)
   return "Operation failed. Check the drawing and retry with the same idempotencyKey."
