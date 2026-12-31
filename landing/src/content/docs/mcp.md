@@ -509,19 +509,87 @@ the original receipt, which may differ from the current drawing.
 Service clients cannot propose or approve member edits, move or trash
 drawings, change access, manage comments or write to the Team library.
 
+### Automatic edits for a connected OAuth assistant
+
+A server admin can enable `MCP_SERVICE_TOKENS=true` and recreate the app. As
+the signed-in admin, go to **Settings → AI assistants**, find the exact
+connection, and choose **Automatic edits**. Verify the callback host. Pick
+one of the shared Spaces that connection can already use and a term of 1, 7
+or 30 days. Choose **Enable automatic edits**. This grants the edit role
+above to the entire connection, including any workers sharing it. Every
+other connection keeps its original permissions.
+
+The old access token stops working. The OAuth client must refresh it and
+reload its tool list. Verify that `list_spaces` returns the chosen Space and
+`commit_drawing_edit` is available. A new sign-in creates an ordinary grant.
+If the client cannot refresh, a separate service token works in clients that
+support an Authorization header. Never paste a secret into chat. Excaliself
+cannot change the host client's policies about approving tool calls.
+
+**Disconnect** revokes early. Expiry blocks the connection. Refresh never
+extends the deadline. Disabling service mode or demoting the issuer blocks
+access for as long as that condition holds. Disconnect to revoke permanently.
+
+### Editable briefs
+
+Pass this object to `preview_drawing`. Use the same `brief` in
+`create_drawing` with a drawing name, in a named `import_batch` item, or
+in a drawing edit. Omit coordinates to append below the other content.
+An edit adds a page. To revise one, read its element IDs and send changes
+to those IDs.
+
+```json
+{
+  "brief": {
+    "title": "Open workshop",
+    "subtitle": "Visitor guide",
+    "theme": "ocean",
+    "columns": 2,
+    "sections": [
+      {
+        "title": "At the entrance",
+        "highlight": "Four stations",
+        "items": ["Display a map.", "Label each station."]
+      },
+      {
+        "title": "Walkthrough",
+        "layout": "steps",
+        "items": ["Pick a station.", "Try a demo.", "Collect a postcard."]
+      }
+    ]
+  }
+}
+```
+
+Each section and the header are separate native groups. Choose `ocean`
+or `paper`, 1–3 columns, 1–12 sections and 1–6 items per section. A section
+can use `notes` or `steps`. A gallery of three pictures per column aligns
+with the page. Preview, check the PNG, and follow the normal approval or
+scoped service path. Briefs do not grant extra tools.
+
 ### Agent cursors on shared drawings
 
-Open a shared drawing as a Space member. A successful `read_drawing` of a
-nonempty board briefly highlights a sample of its objects. The path illustrates
-the read and cannot tell you which objects a model considered. Edits highlight
-the actual changes once the member's tab reports Apply or the service commits.
-Previews, inspection, declined operations and idempotent retries are silent.
+Open a shared drawing as a Space member. A `read_drawing` highlights a
+sample of existing objects. To show which items a worker is examining,
+pass `focusIds` containing up to six visible element IDs in order. For a
+single HTML screen use `embedId`. The server resolves all coordinates.
 
-The overlay follows zoom and pan. It displays up to six concurrent credentials
-with a color accent and an action. Reduced motion uses a stationary badge.
-The Room sends a temporary drawing-specific alias and up to six points only to
-Space members. Guests get no cues. The cursors never enter scene data, exports,
-undo history or the participant roster.
+For workers on one connection, keep a short distinct `cursorId` on each
+worker's reads, previews, commits, rollbacks, inspections and exports. Use
+1–32 letters, digits, hyphens or underscores. Omit it for one worker per
+credential. This only controls visual continuity. Use separate credentials
+for separate permissions, revocation and audit trails.
+
+The Room sends a temporary drawing-specific alias, an action and up to six
+points to present members. Preview uses positions from the existing scene.
+Edits highlight durable changes after Apply or service commit. A replay or
+conflict sends no edit event. Rendering renews the indicator on slow jobs.
+Between actual calls there is no feed of an agent's mouse or reasoning.
+
+Up to six pointers follow pan and zoom. A marker at the edge indicates an
+off-screen target. Reduced motion uses a stationary badge. The indicators
+fade when idle. Guests receive no cues. Neither cursors nor worker IDs enter
+the drawing, exported files, history or participant roster.
 
 ## Access for personal clients
 

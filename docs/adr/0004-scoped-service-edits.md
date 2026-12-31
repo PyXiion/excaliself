@@ -1,8 +1,8 @@
 # Single-Space service edits through the Room
 
 [ADR 0003](0003-ai-edits-are-proposals-the-member-applies.md) remains the
-rule for personal tokens and OAuth connections. A separate administrator
-grant can opt into immediate service edits. No service sits in a browser
+rule for personal tokens and ordinary OAuth connections. A separate
+administrator decision can opt one service into immediate edits. No service sits in a browser
 seat, consumes a Proposal or supplies an Apply acknowledgement.
 
 ## Boundaries
@@ -11,6 +11,19 @@ seat, consumes a Proposal or supplies an Apply acknowledgement.
   still be an admin, one exact shared Space, a role and an expiry. Issuing
   and authenticating them requires `MCP_SERVICE_TOKENS=true` outside preview
   mode. Normal clients cannot request a role by sending a tool argument.
+- An administrator may also convert one of their own exchanged OAuth grants
+  through a separate, session-authenticated Settings POST. This requires the
+  same server flag. The administrator picks one editable shared Space within
+  the previous grant. The transaction locks the issuer and grant, fixes a
+  deadline of 1, 7 or 30 days, narrows the Space list and retires the old
+  access token. The next refresh rotates to service-only prefixes. A regular
+  OAuth sign-in never inherits automation from another grant, even for the
+  same application. Neither OAuth parameters nor MCP arguments can enable it.
+- Automated OAuth access and rotation check the server flag, current admin
+  role, grant shape and fixed deadline. An expired or disabled grant fails
+  closed. It cannot revert to ordinary member privileges. A queued write
+  checks the current access-token digest and both deadlines under a database
+  lock. Disconnect removes the grant. To return to normal, connect again.
 - The MCP server registers Space-filtered reads, batch creation, inspection
   and history before the service branch. Only edit services also receive
   preview, commit and rollback. Registration stops before member tools.
@@ -47,11 +60,13 @@ seat, consumes a Proposal or supplies an Apply acknowledgement.
 
 ## Operational limits
 
-The log covers automation, not the complete browser history. Revisions detect
-changes already accepted by the Room. Edits still on an offline device are
-handled later by ordinary peer reconciliation. Receipts identify a credential,
-so a retry after rotating a token needs a manual history check. Moving a
-drawing hides earlier Space log entries while it is elsewhere. Permanent
-deletion cascades the detailed log, retaining only the hashed request marker
+The log covers automation. Revisions detect browser edits already accepted
+by the Room. Edits still on an offline device are
+handled later by ordinary peer reconciliation. Receipts identify a credential.
+An OAuth refresh preserves the grant ID and its idempotency keys. Switching to
+another grant or issuing a replacement static token requires a history check.
+The optional worker cursor ID never affects authorization, receipts or logs.
+Moving a drawing hides earlier Space log entries while it is elsewhere.
+Permanent deletion cascades the detailed log, retaining only the hashed request marker
 and count. A database backup remains necessary. A member uses Trash to undo
 the creation of a drawing. Service access grants no trash or purge tools.

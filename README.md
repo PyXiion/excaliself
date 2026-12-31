@@ -39,8 +39,21 @@ Keep `.env` with the database backup. Never commit or share it.
   member's **Apply**. Use `gallery` to propose many pictures in a single change.
 - **Service mode is off by default.** Only enable `MCP_SERVICE_TOKENS=true`
   for trusted automation and restart the app. Admins can issue individual
-  1, 7 or 30 day tokens for one shared space. Choose read/import, or explicitly
-  grant immediate edits and rollback. Use one service credential per agent.
+  tokens for 1, 7 or 30 days in one shared space. Choose read/import or
+  explicitly grant immediate edits and rollback. Use a separate credential
+  per agent for independent revocation.
+- **Already connected over OAuth?** With service mode enabled, an admin can
+  select **Settings → AI assistants → Automatic edits** beside one of their
+  own connections. Check the callback host, select an authorized shared space
+  and a duration, then choose **Enable automatic edits**. The client must
+  refresh its OAuth token and tool list. Look for `commit_drawing_edit`.
+  **Disconnect** ends access. The host chat can still require consent.
+- **Live cursors** show reading, focus, preview, commit, checks and export to
+  members on a shared drawing. Use the same optional `cursorId` across a
+  worker's calls. With `read_drawing`, pass `focusIds` for specific elements.
+- **Editable briefs** arrange headings, highlights, notes and steps into
+  native groups. Send `brief` to preview, create, append or batch import.
+  See the [MCP examples](landing/src/content/docs/mcp.md#editable-briefs).
 - **CLI** requires Node 22.18+ and no dependency install. Run
   `node scripts/boards.mjs --help`. Use an HTTPS origin outside loopback.
   Import, commit and rollback reread each drawing and check its revision and
