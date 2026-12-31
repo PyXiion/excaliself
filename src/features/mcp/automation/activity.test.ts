@@ -213,6 +213,13 @@ test("rotated connectors end at the cursor, including negative local coordinates
       new Set([card.id]),
     )?.cue
     expect(cue?.points[0].mark?.mode).toBe("update")
+    // A subsequent read should stay on the marked tip even when the
+    // connector extends left of its origin. It must not resend a contour.
+    for (const kind of ["focus", "read", "check", "preview"] as const) {
+      expect(
+        activityFor(client, "a", "team", kind, [connector])?.cue.points,
+      ).toStrictEqual([{ x: 70, y: 190 }])
+    }
     expect(cue?.points[1]).toStrictEqual({
       x: 70,
       y: 190,

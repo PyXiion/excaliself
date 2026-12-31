@@ -8,7 +8,7 @@ import {
 import type { RoomActivity } from "@/features/collab/room-session"
 import { isSharedSpace } from "@/features/spaces/space-ids"
 import { ToolRefused } from "../tool-error"
-import { markFor, pointFor } from "./activity-geometry"
+import { pointFor, stopFor } from "./activity-geometry"
 import type { Client } from "./receipts"
 
 const salt = randomBytes(32)
@@ -119,15 +119,11 @@ export function activityFor(
   // Construct geometry only for the chosen stops. A single edit can
   // change existing objects and add new ones in the same delta.
   const points = sampled.map(({ point, el }): AgentStop => {
-    if (kind !== "add" && kind !== "edit") return point
+    if (kind !== "add" && kind !== "edit") return stopFor(el, point)
     const updated = existingIds
       ? typeof el.id === "string" && existingIds.has(el.id)
       : kind === "edit"
-    const mark = markFor(el, updated ? "update" : "create")
-    if (!mark) return point
-    if (mark.shape === "line")
-      return { ...mark.path[mark.path.length - 1], mark }
-    return { ...point, mark }
+    return stopFor(el, point, updated ? "update" : "create")
   })
   // Stable within this drawing, independent of the bearer secret. No user,
   // credential ID, prompt or file bytes are part of the transmitted cue.

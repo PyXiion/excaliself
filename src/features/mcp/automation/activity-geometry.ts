@@ -1,6 +1,7 @@
 import {
   type AgentMark,
   type AgentPoint,
+  type AgentStop,
   isAgentAngle,
   isAgentCoordinate,
   MAX_AGENT_PATH_POINTS,
@@ -44,7 +45,7 @@ function connectorPath(el: Record<string, unknown>): AgentPoint[] | undefined {
   }))
 }
 
-export function markFor(
+function markFor(
   el: Record<string, unknown>,
   mode: AgentMark["mode"],
 ): AgentMark | undefined {
@@ -75,8 +76,26 @@ export function markFor(
   }
 }
 
-/** Positions are allowed on every activity. Only selected, committed
- * objects can also send a contour through markFor. */
+/** Resolve only the sampled targets. Use the same rotated connector tip
+ * on reads as on writes without sending its path on a read. */
+export function stopFor(
+  el: Record<string, unknown>,
+  point: AgentPoint,
+  mode?: AgentMark["mode"],
+): AgentStop {
+  const mark = mode && markFor(el, mode)
+  if (mark?.shape === "line")
+    return { ...mark.path[mark.path.length - 1], mark }
+  if (mark) return { ...point, mark }
+  if (el.angle && (el.type === "line" || el.type === "arrow")) {
+    const tip = connectorPath(el)?.at(-1)
+    if (tip && isAgentCoordinate(tip.x) && isAgentCoordinate(tip.y)) return tip
+  }
+  return point
+}
+
+/** Cheap candidate position. A large scene can have thousands of candidates
+ * but only a handful of selected stops need their full geometry. */
 export function pointFor(el: Record<string, unknown>): AgentPoint | undefined {
   const { x, y } = el
   if (typeof x !== "number" || typeof y !== "number") return
