@@ -31,6 +31,18 @@ is reachable; the image uses it as its container healthcheck.
 See the [Quick start](/docs/) for the install commands and
 [Environment variables](/docs/environment/) for every setting.
 
+## Build the PyXiion fork
+
+The fork's batch and service features require a source build. In a checkout
+of `feat/workspace-automation`, run `sh scripts/start-local.sh` to create
+local settings on first use and start at <http://127.0.0.1:3000>. For a
+configured instance, set the production origin and secrets in `.env`, then
+run `docker compose -f docker-compose.yaml -f docker-compose.build.yaml up -d --build --wait`.
+The second file selects `excaliself:local` and passes `MCP_SERVICE_TOKENS`
+(default `false`). Allow 32 MiB of JSON on the batch route. Keep service
+access disabled unless the administrator needs immediate automation in one
+shared Space.
+
 ## Run one app container
 
 Run exactly one app container (one replica, one process). The app keeps each

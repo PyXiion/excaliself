@@ -1,6 +1,6 @@
 ---
 title: "Excaliself MCP: connect Claude, ChatGPT, and other AI clients"
-description: Let Claude, ChatGPT, Claude Code, and other MCP clients find, read, create, import, change, export, comment on, and trash drawings, with every drawing change applied only by you.
+description: Let Claude, ChatGPT, Claude Code, and other MCP clients find, read, create, import, change, export, comment on, and trash drawings, with member approval for standard edits and optional service credentials in the PyXiion fork.
 ---
 
 Excaliself has an [MCP](https://modelcontextprotocol.io) server at `/api/mcp`.
@@ -460,9 +460,58 @@ Under **AI assistants**, each connection and token shows the spaces it can
 use. To change them, connect again or make a new token, then disconnect or
 revoke the old one. The old one keeps its access until you do.
 
-## Access
+## Batch tools and service access in the PyXiion fork
 
-A token or a connected app acts as you: it sees what you see, unless you
+Build this branch from source. A normal personal token or OAuth connection
+keeps the standard approval workflow. The new tools use the existing Space
+permissions. In a shared Space the same drawing and images are visible to
+the other members of that Space.
+
+- `import_batch` creates new drawings in one transaction. Pass an exact
+  `space` ID, optional `folderId`, an `idempotencyKey` and `drawings`.
+  Each item has a `name` and a `scene` (.excalidraw JSON text or object),
+  `gallery`, or both. Run with `dryRun: true` first. Then send the same
+  input with `dryRun: false`. Any missing referenced file fails the batch.
+- A gallery is an object with `images` (1–128 objects with `dataUrl` and
+  optional `caption`), optional `columns` (1–12) and optional `x`, `y`.
+  Omitting coordinates places it below the content. This same field works
+  in `preview_drawing_edit`, `edit_drawing` and `commit_drawing_edit`.
+- `inspect_drawing` returns the current element revision including live
+  changes, element and distinct image counts, bytes and missing image IDs.
+  Compare these to the receipt, then check `export_drawing` visually.
+  `drawing_history` returns recent import, edit and rollback metadata. Ordinary
+  canvas edits change the revision and do not appear as service entries.
+- Keep MCP requests under 4 MiB. The Settings form and `scripts/boards.mjs`
+  use `POST /api/import-batch` for up to 32 MiB of encoded JSON. That route
+  accepts a personal or service bearer token, or the same-origin Settings
+  session with its form header. OAuth grants are for `/api/mcp` only.
+
+Service access is disabled by default and in preview mode. An administrator
+can set `MCP_SERVICE_TOKENS=true`, recreate the app container and issue a
+separate expiring credential under **Settings → AI assistants → New service
+token**. A service can read and export the drawings and import new drawings
+in one shared Space. The edit role adds the following capabilities.
+
+1. Call `preview_drawing_edit` for a PNG and `baseRevision`. Inspect issues.
+2. Call `commit_drawing_edit` with the same edits, that revision, a short
+   `summary` and a fresh `idempotencyKey`. This writes immediately. It accepts
+   native diagram operations and pictures. Raw scene replacement, new HTML
+   embeds and library placements are outside the service edit scope.
+3. To undo the latest unchanged service edit, call `rollback_drawing_edit`
+   with `id`, the edit's `changeId`, its resulting revision as `baseRevision`,
+   a new key and a summary. Inspect and export again. To remove imported
+   drawings, a member uses Trash.
+
+After a timeout, retry an import, commit or rollback with the same payload,
+key and credential. A repeated key with a different payload is refused.
+On `REVISION_CONFLICT`, reread and replan before writing. A replay returns
+the original receipt, which may differ from the current drawing.
+Service clients cannot propose or approve member edits, move or trash
+drawings, change access, manage comments or write to the Team library.
+
+## Access for personal clients
+
+A personal token or a connected app acts as you: it sees what you see, unless you
 [limit it to some spaces](#limit-a-client-to-some-spaces), and it can
 trash what you can trash. It can create drawings and folders, move drawings
 between folders, move drawings and folders between shared spaces after you

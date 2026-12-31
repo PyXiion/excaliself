@@ -4,6 +4,59 @@
 
 <h1 align="center">Excaliself</h1>
 
+## PyXiion fork · batch imports and agent access
+
+[Инструкция по запуску и работе с агентами на русском](docs/automation-ru.md) ·
+[Design and safety boundaries](docs/adr/0004-scoped-service-edits.md)
+
+This branch extends [Excaliself](https://github.com/maciekzygmunt/excaliself)
+under its [MIT license](LICENSE). Build the fork from source. The upstream
+registry images and hosted documentation describe the original application.
+
+### Local start
+
+Install Git, Docker with Compose v2 and OpenSSL. Allow about 4 GB of memory
+for the build. In a shell with POSIX `sh`, run
+
+```sh
+git clone --branch feat/workspace-automation --single-branch https://github.com/PyXiion/excaliself.git
+cd excaliself
+sh scripts/start-local.sh
+```
+
+Open <http://127.0.0.1:3000>, create the admin on the first visit, then invite
+a second member under **Settings → Invites**. The script creates a private
+`.env` only if missing, keeps PostgreSQL on the Docker network, and exposes
+the app on loopback. Override the port with `EXCALISELF_LOCAL_PORT`.
+Keep `.env` with the database backup. Never commit or share it.
+
+- **Settings → Import → Batch import** checks up to 50 new drawings at once.
+  Choose an editable space and folder, add scenes and pictures, select
+  **Check files**, review counts, then import. Pictures form a captioned grid.
+  With one scene you can append the grid below it. Each card remains editable.
+- **Settings → AI assistants** supports the existing OAuth and personal tokens.
+  `preview_drawing_edit` checks the layout. `edit_drawing` still waits for the
+  member's **Apply**. Use `gallery` to propose many pictures in a single change.
+- **Service mode is off by default.** Only enable `MCP_SERVICE_TOKENS=true`
+  for trusted automation and restart the app. Admins can issue individual
+  1, 7 or 30 day tokens for one shared space. Choose read/import, or explicitly
+  grant immediate edits and rollback. Use one service credential per agent.
+- **CLI** requires Node 22.18+ and no dependency install. Run
+  `node scripts/boards.mjs --help`. Use an HTTPS origin outside loopback.
+  Import, commit and rollback reread each drawing and check its revision and
+  referenced images. The CLI never accepts or simulates a member's approval.
+
+For an existing instance, back up PostgreSQL first. Use one app process.
+Configure the public `BASE_URL`, TLS, a WebSocket-capable reverse proxy and
+a 32 MiB request allowance for `/api/import-batch`. With a configured `.env`
+the source deployment command is
+
+```sh
+docker compose -f docker-compose.yaml -f docker-compose.build.yaml up -d --build --wait
+```
+
+### Original project overview
+
 <p align="center">
   Self-hosted Excalidraw with live collaboration, accounts, folders, and search.<br>
   The <a href="https://excalidraw.com">Excalidraw</a> canvas in a small self-hosted app: live collaboration,
@@ -31,7 +84,7 @@
   <img src="docs/images/live-collab.gif" width="100%" alt="Two browsers edit one drawing: a box drawn on the left appears live on the right, an arrow drawn on the right appears on the left, and after a reload every change is still there">
 </p>
 
-## Try it in 10 seconds
+## Try the upstream preview in 10 seconds
 
 ```bash
 docker run --rm -p 127.0.0.1:3000:3000 -e PREVIEW_MODE=true ghcr.io/maciekzygmunt/excaliself
@@ -64,7 +117,7 @@ If you like it, star the repo. That is how other people find it.
 - **Admin tools** under Settings: manage members and roles, create password-reset links, and see instance stats.
 - **Light and dark themes**, or follow the system setting, with an optional separate theme for the canvas.
 
-## Deploy
+## Deploy the upstream release
 
 Each path runs the app next to its Postgres database and pulls the prebuilt
 image `ghcr.io/maciekzygmunt/excaliself` (amd64 and arm64), so nothing is built
@@ -157,6 +210,9 @@ If the only admin loses their password, see
 [Recover admin access](https://excaliself.com/docs/admin-recovery/).
 
 ## Connect an AI client (MCP)
+
+For this fork’s batch tools, service credentials, revision checks and rollback,
+see [the local MCP guide](landing/src/content/docs/mcp.md#batch-tools-and-service-access-in-the-pyxiion-fork).
 
 Excaliself has an [MCP](https://modelcontextprotocol.io) server at `/api/mcp`.
 Your AI client brings the model, so the instance needs no LLM API key.
