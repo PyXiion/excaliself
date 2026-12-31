@@ -1,0 +1,170 @@
+import { z } from "zod"
+import type { SceneElement } from "@/features/collab/protocol"
+import { cleanText } from "./build"
+import { baseElement, emitFreeText, newId } from "./elements"
+import { type ImagePlacement, planImages, type StoredImages } from "./images"
+import { coordinate, MAX_ELEMENTS, SceneInputError } from "./skeleton"
+import { FONT_FAMILY, measureText, wrapText } from "./text"
+
+export const galleryInput = z
+  .strictObject({
+    images: z
+      .array(
+        z.strictObject({
+          dataUrl: z
+            .string()
+            .min(1)
+            .describe(
+              "PNG, JPEG, GIF, WebP or SVG data URL with intrinsic dimensions.",
+            ),
+          caption: z.string().trim().max(120).optional(),
+        }),
+      )
+      .min(1)
+      .max(128),
+    columns: z.number().int().min(1).max(12).optional(),
+    x: coordinate.optional(),
+    y: coordinate.optional(),
+  })
+  .describe(
+    "A grid of up to 128 pictures with editable captions. Omit x and y to place it below existing content.",
+  )
+
+export type Gallery = z.infer<typeof galleryInput>
+
+const SIDE = 180
+const PAD = 12
+const GAP = 20
+const CARD = SIDE + PAD * 2
+const FONT = { fontFamily: FONT_FAMILY.normal, fontSize: 16 }
+
+function below(scene: readonly SceneElement[]) {
+  let left = Infinity
+  let bottom = -Infinity
+  for (const el of scene) {
+    if (el.isDeleted) continue
+    const width = Number(el.width ?? 0)
+    const height = Number(el.height ?? 0)
+    const angle = Number(el.angle ?? 0)
+    const sin = Math.abs(Math.sin(angle))
+    const cos = Math.abs(Math.cos(angle))
+    const w = Math.abs(width)
+    const h = Math.abs(height)
+    left = Math.min(left, Number(el.x) + (width - w * cos - h * sin) / 2)
+    bottom = Math.max(bottom, Number(el.y) + (height + h * cos + w * sin) / 2)
+  }
+  return bottom === -Infinity ? { x: 0, y: 0 } : { x: left, y: bottom + 64 }
+}
+
+/** One pass through the existing image planner for placements and grid.
+ * Repeated pictures share both the file and its cost against the cap. */
+export function planPictures(
+  placements: readonly ImagePlacement[],
+  gallery: Gallery | undefined,
+  stored: StoredImages,
+  current: readonly SceneElement[],
+  layout: readonly SceneElement[] = current,
+) {
+  if (!gallery) return planImages(placements, stored, current)
+  const { images } = gallery
+  if (placements.length + images.length > MAX_ELEMENTS)
+    throw new SceneInputError(
+      `Use at most ${MAX_ELEMENTS} pictures in one call.`,
+    )
+  const plan = planImages(
+    [...placements, ...images.map(({ dataUrl }) => ({ dataUrl, x: 0, y: 0 }))],
+    stored,
+    current,
+  )
+  const photos = plan.elements.splice(placements.length)
+  plan.changes.length = placements.length
+  const anchor = below([...layout, ...plan.elements])
+  const x = gallery.x ?? anchor.x
+  let y = gallery.y ?? anchor.y
+  const columns =
+    gallery.columns ?? Math.min(8, Math.ceil(Math.sqrt(images.length)))
+  for (let start = 0; start < photos.length; start += columns) {
+    const row = photos.slice(start, start + columns).map((photo, col) => {
+      const original = cleanText(images[start + col].caption ?? "").trim()
+      const text = wrapText(original, FONT, SIDE)
+      const label = {
+        ...FONT,
+        ...measureText(text, FONT),
+        original,
+        text,
+        autoResize: false,
+        textAlign: "center" as const,
+      }
+      return { photo, label }
+    })
+    const lineHeight = Math.max(
+      ...row.map(({ label }) => (label.text ? label.height : 0)),
+    )
+    const cardHeight = CARD + (lineHeight > 0 ? PAD + lineHeight : 0)
+    for (const [col, { photo, label }] of row.entries()) {
+      const left = x + col * (CARD + GAP)
+      const groupIds = [newId()]
+      const dx = Number(photo.width)
+      const dy = Number(photo.height)
+      const scale = SIDE / Math.max(dx, dy)
+      const width = dx * scale
+      const height = dy * scale
+      if (
+        !(
+          width >= 1 &&
+          height >= 1 &&
+          Number.isFinite(left) &&
+          Number.isFinite(y)
+        ) ||
+        Math.abs(left) > 100_000 ||
+        Math.abs(y) > 100_000
+      )
+        throw new SceneInputError(
+          "Invalid gallery dimensions or position. Check image aspect ratios and give an x and y near the drawing.",
+        )
+      const card = baseElement(
+        newId(),
+        "rectangle",
+        { x: left, y, width: CARD, height: cardHeight },
+        {
+          roughness: 0,
+          backgroundColor: "#ffffff",
+          strokeColor: "#d8dfe8",
+          strokeWidth: 1,
+        },
+        { roundness: { type: 3 }, boundElements: [] },
+      )
+      plan.elements.push(
+        { ...card, groupIds },
+        {
+          ...photo,
+          groupIds,
+          width,
+          height,
+          x: left + (CARD - width) / 2,
+          y: y + (CARD - height) / 2,
+        },
+      )
+      if (label.text) {
+        plan.elements.push({
+          ...emitFreeText({
+            id: newId(),
+            skeleton: {
+              type: "text",
+              text: label.text,
+              strokeColor: "#263750",
+            },
+            layout: { ...label, width: SIDE },
+            position: [left + PAD, y + CARD],
+          }),
+          groupIds,
+        })
+      }
+    }
+    y += cardHeight + GAP
+  }
+  plan.changes.push(
+    `Add a gallery of ${photos.length} images in ${columns} columns`,
+  )
+  return plan
+}

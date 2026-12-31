@@ -15,6 +15,7 @@ import { TRASH_RETENTION_DAYS } from "@/features/trash/retention"
 import { MAX_SCENE_BYTES } from "./export/scene-file"
 import { elementChange } from "./scene/edit"
 import { embedPlacements, flowGuide } from "./scene/embeds"
+import { galleryInput } from "./scene/gallery"
 import { imagePlacement, MAX_IMAGE_BYTES } from "./scene/images"
 import {
   coordinate,
@@ -73,6 +74,7 @@ const drawingId = z
 const editFields = {
   add: z.array(elementSkeleton).max(MAX_ELEMENTS).default([]),
   embeds: embedPlacements,
+  gallery: galleryInput.optional(),
   images: z.array(imagePlacement).max(MAX_ELEMENTS).default([]),
   libraryItems: libraryPlacements,
   change: z.array(elementChange).max(MAX_ELEMENTS).default([]),
@@ -347,6 +349,7 @@ Retrying the same file returns the same ids with status "existing". Items keep t
 Read the drawing with read_drawing first, and refer to its elements by the [id …] it shows.
 - add: new elements, in create_drawing's format. Arrows may join existing shapes by element id ("from", "to"). Give new shapes x/y next to the shapes they relate to (read_drawing gives positions); without x/y they are laid out beside the drawing.
 - embeds: ${flowGuide} For existing screens, call read_drawing with embedId and use the exact returned button keys. A destination can also be an existing HTML screen's element id. Use change with an element id and html, links, x, y, width or height. Omit links to retain destinations for unique ids or unambiguous labels across HTML edits. Pass [] to clear them.
+- gallery: an auto-arranged grid of pictures with captions, e.g. {"images":[{"dataUrl":"data:image/png;base64,…","caption":"A"}],"columns":4}.
 - images: pictures as data URLs (up to ${MAX_IMAGE_BYTES / 1024 / 1024} MB each, and the whole call under 4 MB), placed by their top-left corner. They sit below the elements in add, so arrows and text can point at them.
 - libraryItems: place copies of Team library items. Get item ids and sizes with list_library_items; x/y position each copy's top-left corner. This accepts library item ids, not drawing ids.
 - change: by element id. Shapes take label, x/y (move), width/height, colors, and strokeStyle; text takes text, x/y, and strokeColor; arrows take label, strokeColor, and strokeStyle. Arrows bound to a moved shape follow it. To attach an arrow to other shapes, remove it and add a new one.

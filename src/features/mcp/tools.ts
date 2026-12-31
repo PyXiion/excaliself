@@ -95,7 +95,7 @@ import { buildScene, type InputRefs } from "./scene/build"
 import { planEdit } from "./scene/edit"
 import { withIndices } from "./scene/elements"
 import { MAX_EMBED_EDITS, planEmbeds } from "./scene/embeds"
-import { planImages } from "./scene/images"
+import { planPictures } from "./scene/gallery"
 import { parseImportedScene } from "./scene/import"
 import { parseMermaid } from "./scene/mermaid"
 import {
@@ -742,18 +742,20 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
    * limit. Writes nothing: edit_drawing proposes it, previews draw it.
    */
   const planDrawingEdit = async (input: z.infer<typeof editInput>) => {
-    const { id, add, embeds, images, libraryItems, change, remove } = input
+    const { id, add, embeds, gallery, images, libraryItems, change, remove } =
+      input
     if (
       add.length +
         embeds.length +
         images.length +
+        (gallery?.images.length ?? 0) +
         libraryItems.length +
         change.length +
         remove.length ===
       0
     )
       throw new Error(
-        "Nothing to change: give add, embeds, images, libraryItems, change, or remove.",
+        "Nothing to change: give add, embeds, images, gallery, libraryItems, change, or remove.",
       )
     const [drawing, spaces] = await Promise.all([
       findDrawing(id),
@@ -763,7 +765,7 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     const [live, stored] = await Promise.all([
       // A live Room holds newer edits than the stored scene.
       roomElements(rooms, id),
-      images.length > 0 ? storedImages(db, id) : null,
+      images.length > 0 || gallery ? storedImages(db, id) : null,
     ])
     const scene = parseStoredObject(drawing.data)
     if (!live && !scene)
@@ -771,9 +773,6 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
     const current = live ?? toRoomElements(scene?.elements)
     const refs: InputRefs = new Map()
     const plan = planEdit(current, { add, change, remove, embeds }, refs)
-    const pictures = stored
-      ? planImages(images, stored, current)
-      : { elements: [], files: [], changes: [] }
     // After the Room wait: the member may have left Team meanwhile.
     if (libraryItems.length > 0) await requireLibrary()
     const library = await planLibraryPlacements(
@@ -781,6 +780,15 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
       libraryItems,
       add.length + images.length + embeds.length,
     )
+    const pictures = stored
+      ? planPictures(
+          images,
+          gallery,
+          stored,
+          current,
+          withEdit(current, [...plan.elements, ...library.elements]),
+        )
+      : { elements: [], files: [], changes: [] }
     // New elements go on top in this order: images under the adds.
     const elements = [
       ...pictures.elements,
@@ -803,7 +811,10 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
         )
     }
     for (const [index, element] of pictures.elements.entries())
-      slots.set(element.id, `images[${index}]`)
+      slots.set(
+        element.id,
+        index < images.length ? `images[${index}]` : "gallery",
+      )
     for (const [index, element] of library.elements.entries())
       slots.set(element.id, `libraryItems[${library.owners[index]}]`)
     return { scene, current, after, plan, pictures, library, elements, slots }

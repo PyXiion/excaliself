@@ -350,6 +350,42 @@ test("previewing an image edit needs no open canvas and stores no files", async 
   ).toEqual([])
 })
 
+test("a gallery previews once and remains a single pending proposal", async () => {
+  const { json: drawing } = await tool("create_drawing", {
+    name: "Portraits",
+    feedback: false,
+  })
+  const dataUrl =
+    "data:image/svg+xml," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="25"><rect width="20" height="25" fill="#351"/></svg>',
+    )
+  const gallery = {
+    images: Array.from({ length: 26 }, (_, i) => ({
+      dataUrl,
+      caption: `Portrait ${i}`,
+    })),
+  }
+  const input = { id: drawing.id, gallery }
+  const preview = await tool("preview_drawing_edit", input)
+  expect(preview.images[0].data?.startsWith(PNG)).toBe(true)
+  expect(drawingEdits.pending(demoAdmin.id, drawing.id)).toBeNull()
+  const wait = vi.spyOn(drawingEdits, "wait").mockResolvedValueOnce(null)
+  const proposal = await tool("edit_drawing", {
+    ...input,
+    summary: "Add gallery",
+  })
+  wait.mockRestore()
+  expect(proposal.json.status).toBe("pending")
+  const pending = drawingEdits.pending(demoAdmin.id, drawing.id)
+  expect(pending?.elements).toHaveLength(78)
+  expect(pending?.files).toHaveLength(1)
+  expect(
+    await db.$count(drawingFiles, eq(drawingFiles.drawingId, drawing.id)),
+  ).toBe(0)
+  expect((await tool("export_scene", { id: drawing.id })).json.elements).toBe(0)
+})
+
 test("preview_drawing_edit follows the drawing's access rules", async () => {
   await db
     .insert(users)
