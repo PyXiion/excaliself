@@ -132,6 +132,46 @@ test("a moved shape takes its label and the arrows bound to it along", () => {
   expect(result.changes).toEqual(['Change rectangle "API": position'])
 })
 
+test("an elbow arrow keeps its route during edits that leave its endpoints in place", () => {
+  const { elements, client, api, arrow, labelOf } = drawing()
+  const start: Point = [100, 0]
+  const end: Point = [100, 80]
+  Object.assign(arrow, {
+    elbowed: true,
+    points: [[0, 0], start, end, [200, 80]],
+    fixedSegments: [{ index: 2, start, end }],
+  })
+  const before = structuredClone(elements)
+  for (const change of [
+    { id: client.id, y: 150 },
+    { id: api.id, width: 600 },
+    { id: api.id, label: "This longer label needs a taller node" },
+  ]) {
+    expect(() => plan(elements, { change: [change] })).toThrow(/elbow arrow/)
+  }
+  const result = plan(elements, {
+    change: [
+      { id: client.id, strokeColor: "#286590" },
+      { id: api.id, label: "DB", x: 400 },
+    ],
+  })
+  expect(byId(result.elements, client.id).strokeColor).toBe("#286590")
+  expect(byId(result.elements, labelOf(api.id).id).originalText).toBe("DB")
+  expect(result.elements.some((el) => el.id === arrow.id)).toBe(false)
+  expect(elements).toEqual(before)
+})
+
+test("a free text anchor can resize if its elbow arrow is also removed", () => {
+  const { elements, notes, arrow } = drawing()
+  arrow.elbowed = true
+  arrow.endBinding = { elementId: notes.id }
+  const change = [{ id: notes.id, text: "A much wider note" }]
+  expect(() => plan(elements, { change })).toThrow(/elbow arrow/)
+  const result = plan(elements, { change, remove: [arrow.id] })
+  expect(byId(result.elements, notes.id).text).toBe("A much wider note")
+  expect(byId(result.elements, arrow.id).isDeleted).toBe(true)
+})
+
 test("a loop on a moved shape moves with it, keeping its form", () => {
   const scene = buildScene({
     elements: [
@@ -206,6 +246,43 @@ test("a shape with no label gets one, bound both ways", () => {
   const text = result.elements.find((element) => element.type === "text")
   expect(text).toMatchObject({ containerId: box.id, originalText: "Cache" })
   expect(boundIds(byId(result.elements, box.id))).toEqual([text?.id])
+})
+
+test("new labels stay in the container's groups and frame, and only shape labels rotate", () => {
+  const [box, arrow] = buildScene({
+    elements: [
+      {
+        type: "rectangle",
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 100,
+        textAlign: "left",
+      },
+      { type: "arrow", start: [0, 200], end: [200, 200] },
+    ],
+    clusters: [],
+    direction: "TB",
+  })
+  const membership = { groupIds: ["inner", "outer"], frameId: "frame" }
+  const containers = [box, arrow].map((el) => ({
+    ...el,
+    ...membership,
+    angle: Math.PI / 2,
+  }))
+  const result = plan(containers, {
+    change: containers.map(({ id }) => ({ id, label: "A" })),
+  })
+  const label = result.elements.find((el) => el.containerId === box.id)
+  expect(label).toMatchObject({ ...membership, angle: Math.PI / 2 })
+  // A left-aligned label's center moves above the rectangle's center.
+  expect(Number(label?.x) + Number(label?.width) / 2).toBeCloseTo(100)
+  expect(Number(label?.y) + Number(label?.height) / 2).toBeCloseTo(
+    50 - 100 + 5 + Number(label?.width) / 2,
+  )
+  expect(
+    result.elements.find((el) => el.containerId === arrow.id),
+  ).toMatchObject({ ...membership, angle: 0 })
 })
 
 test("lists every problem at once", () => {

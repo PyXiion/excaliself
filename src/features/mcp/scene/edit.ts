@@ -7,6 +7,7 @@ import { z } from "zod"
 import type { SceneElement } from "@/features/collab/protocol"
 import type { Revision } from "@/features/drawing-edits/apply"
 import { embedLinks, htmlSource, readHtml } from "@/features/embeds/model"
+import { rotate } from "../export/shape"
 import { type Brief, planBrief } from "./brief"
 import { buildScene, cleanText, containerSize, type InputRefs } from "./build"
 import {
@@ -341,6 +342,10 @@ export function planEdit(
     }
     const placed = place(label, strokeColor)
     if (!text) {
+      placed.groupIds = Array.isArray(container.groupIds)
+        ? container.groupIds
+        : []
+      placed.frameId = str(container.frameId) || null
       created.push(placed)
       labels.set(container.id, placed)
       container.boundElements = [
@@ -352,6 +357,7 @@ export function planEdit(
     Object.assign(live.has(text.id) ? touch(text.id) : text, {
       x: placed.x,
       y: placed.y,
+      angle: placed.angle,
       width: placed.width,
       height: placed.height,
       text: placed.text,
@@ -370,12 +376,26 @@ export function planEdit(
         label,
         textSpace(target.type, target.box.width),
       )
-      return boundText(
+      const placed = boundText(
         target,
         { ...label, text },
         stroke,
         labels.get(shape.id)?.verticalAlign === "top" ? "top" : "middle",
-      ) as SceneElement
+      )
+      // As in computeBoundTextPosition, rotate the label's center too.
+      placed.angle = num(shape.angle)
+      if (placed.angle) {
+        const halfW = placed.width / 2
+        const halfH = placed.height / 2
+        const [x, y] = rotate(
+          [placed.x + halfW, placed.y + halfH],
+          center(target),
+          placed.angle,
+        )
+        placed.x = x - halfW
+        placed.y = y - halfH
+      }
+      return placed
     }
   const connectorLabel =
     (connector: SceneElement) => (label: Label, stroke: string) =>
@@ -399,12 +419,17 @@ export function planEdit(
     }
   }
   // Arrows outlive a removed shape, unbound, as in the editor.
+  const elbowAnchors = new Set<string>()
   for (const arrow of live.values()) {
     if (removed.has(arrow.id)) continue
-    const start = removed.has(boundIdOf(arrow.startBinding))
-    const end = removed.has(boundIdOf(arrow.endBinding))
-    if (start) touch(arrow.id).startBinding = null
-    if (end) touch(arrow.id).endBinding = null
+    const start = boundIdOf(arrow.startBinding)
+    const end = boundIdOf(arrow.endBinding)
+    if (removed.has(start)) touch(arrow.id).startBinding = null
+    if (removed.has(end)) touch(arrow.id).endBinding = null
+    if (arrow.type === "arrow" && arrow.elbowed) {
+      if (start) elbowAnchors.add(start)
+      if (end) elbowAnchors.add(end)
+    }
   }
 
   const moved = new Set<string>()
@@ -437,10 +462,12 @@ export function planEdit(
       change.label === undefined ? null : cleanText(change.label) || ""
     if (change.label !== undefined) what.push("label")
 
+    const relocated = element.x !== original.x || element.y !== original.y
+    const resized = () =>
+      element.width !== original.width || element.height !== original.height
     switch (kindOf(original)) {
       case "embed": {
-        if (what.includes("position") || what.includes("size"))
-          moved.add(element.id)
+        if (relocated || resized()) moved.add(element.id)
         if (change.html !== undefined || change.links !== undefined) {
           const html = change.html ?? readHtml(original)
           if (html) embeds.setContent(element, html, change.links)
@@ -452,7 +479,7 @@ export function planEdit(
       case "shape": {
         // A label that no longer fits grows the shape, as in create_drawing.
         const text = label ?? str(labels.get(element.id)?.originalText)
-        if (text) {
+        if (text && (label !== null || resized())) {
           const type = targetOf(element).type
           const font = fontOf(labels.get(element.id), element)
           const wrapped = wrapText(
@@ -463,10 +490,7 @@ export function planEdit(
           const needed = containerSize(type, measureText(wrapped, font).height)
           if (needed > num(element.height)) element.height = needed
         }
-        const geometry =
-          what.includes("position") ||
-          what.includes("size") ||
-          num(element.height) !== num(original.height)
+        const geometry = relocated || resized()
         if (geometry) moved.add(element.id)
         if (label !== null || geometry || change.strokeColor !== undefined)
           setLabel(element, label, shapeLabel(element))
@@ -496,6 +520,12 @@ export function planEdit(
           setLabel(element, label, connectorLabel(element))
         break
     }
+    // Only the editor can reroute an elbow and preserve fixed segments.
+    // Check final geometry: even changing text can resize an anchor.
+    if (elbowAnchors.has(element.id) && (relocated || resized()))
+      throw new SceneInputError(
+        "Move or resize nodes attached to an elbow arrow in the editor. Keep labels short enough to fit without resizing.",
+      )
     lines.push(`Change ${describeBefore(original)}: ${what.join(", ")}`)
   }
 
