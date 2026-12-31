@@ -105,7 +105,7 @@ export function registerBatchTools(
     {
       title: "Import a batch of drawings",
       description:
-        "Create up to 50 new drawings in one Space, atomically. Give each a name and a .excalidraw scene, a gallery of pictures, or both. Use the exact Space ID. Missing images fail the entire batch. Try dryRun first, then reuse the same key and payload with dryRun false. Keep MCP calls under 4 MB. Use the batch CLI for up to 32 MB. Inspect each saved drawing with inspect_drawing and export_drawing.",
+        "Create up to 50 new drawings in one Space, atomically. Give each a name and a .excalidraw scene, an auto-layout brief, a gallery of pictures or a combination. Use the exact Space ID. Missing images fail the entire batch. Try dryRun first, then reuse the same key and payload with dryRun false. Keep MCP calls under 4 MB. Use the batch CLI for up to 32 MB. Inspect each saved drawing with inspect_drawing and export_drawing.",
       inputSchema: batchInput,
       annotations: {
         readOnlyHint: false,

@@ -14,6 +14,7 @@ import {
 } from "@/features/library/limits"
 import { TRASH_RETENTION_DAYS } from "@/features/trash/retention"
 import { MAX_SCENE_BYTES } from "./export/scene-file"
+import { briefInput } from "./scene/brief"
 import { elementChange } from "./scene/edit"
 import { embedPlacements, flowGuide } from "./scene/embeds"
 import { galleryInput } from "./scene/gallery"
@@ -50,6 +51,7 @@ const limit = (fallback: number) =>
 
 /** What a new drawing is made of; create_drawing and preview_drawing share it. */
 export const newDrawing = z.object({
+  brief: briefInput.optional(),
   style: drawingStyle
     .optional()
     .describe(
@@ -83,6 +85,7 @@ export const cursorId = z
 /** What an edit asks for; edit_drawing and preview_drawing_edit share it. */
 const editFields = {
   cursorId,
+  brief: briefInput.optional(),
   add: z.array(elementSkeleton).max(MAX_ELEMENTS).default([]),
   embeds: embedPlacements,
   gallery: galleryInput.optional(),
@@ -239,7 +242,7 @@ Images are left out by default: their elements stay, but show as missing images.
   },
   create_drawing: {
     title: "Create drawing",
-    description: `Creates a NEW drawing from simple elements, clickable HTML screens, a Mermaid flowchart or Team library items. Returns its link, a PNG of the result with its layout issues, and, for named screens, a map from local ids to element ids. To change an existing drawing, use edit_drawing. Before creating, check the layout with preview_drawing (drawing content only, nothing saved), fix what it reports, and preview again.
+    description: `Creates a NEW drawing from an automatically laid out brief, simple elements, clickable HTML screens, a Mermaid flowchart or Team library items. Returns its link, a PNG of the result with its layout issues, and, for named screens, a map from local ids to element ids. To change an existing drawing, use edit_drawing. Before creating, check the layout with preview_drawing (drawing content only, nothing saved), fix what it reports, and preview again.
 
 ${flowGuide}
 
@@ -371,6 +374,7 @@ Retrying the same file returns the same ids with status "existing". Items keep t
 Read the drawing with read_drawing first, and refer to its elements by the [id …] it shows.
 - add: new elements, in create_drawing's format. Arrows may join existing shapes by element id ("from", "to"). Give new shapes x/y next to the shapes they relate to (read_drawing gives positions); without x/y they are laid out beside the drawing.
 - embeds: ${flowGuide} For existing screens, call read_drawing with embedId and use the exact returned button keys. A destination can also be an existing HTML screen's element id. Use change with an element id and html, links, x, y, width or height. Omit links to retain destinations for unique ids or unambiguous labels across HTML edits. Pass [] to clear them.
+- brief: append an editable page of notes or steps below existing content. Use a title and sections with title and items. Preview before proposing. To revise an existing page, change its element ids.
 - gallery: an auto-arranged grid of pictures with captions, e.g. {"images":[{"dataUrl":"data:image/png;base64,…","caption":"A"}],"columns":4}.
 - images: pictures as data URLs (up to ${MAX_IMAGE_BYTES / 1024 / 1024} MB each, and the whole call under 4 MB), placed by their top-left corner. They sit below the elements in add, so arrows and text can point at them.
 - libraryItems: place copies of Team library items. Get item ids and sizes with list_library_items; x/y position each copy's top-left corner. This accepts library item ids, not drawing ids.

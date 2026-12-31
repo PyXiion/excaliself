@@ -36,7 +36,7 @@ export function registerServiceTools(
     {
       title: "Preview an automated change",
       description:
-        "Preview native diagram edits, image placements or a gallery. Nothing is saved. Check the PNG and issues, then use the returned baseRevision and the same change in commit_drawing_edit. Service edits do not support library placements or HTML.",
+        "Preview native diagram edits, a structured brief, image placements or a gallery. Nothing is saved. Check the PNG and issues, then use the returned baseRevision and the same change in commit_drawing_edit. Service edits do not support library placements or HTML.",
       inputSchema: serviceEditInput.extend({
         view: toolDefinitions.preview_drawing_edit.inputSchema.shape.view,
       }),

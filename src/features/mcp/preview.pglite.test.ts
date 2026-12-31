@@ -350,6 +350,52 @@ test("previewing an image edit needs no open canvas and stores no files", async 
   ).toEqual([])
 })
 
+test("a brief renders identically on preview and creation and remains a proposal on a member edit", async () => {
+  const brief = {
+    title: "Workshop",
+    subtitle: "Notes and steps",
+    sections: [
+      {
+        title: "Design",
+        highlight: "4 stations",
+        items: [
+          "Keep the full caption inside every card.",
+          "Review the arrows.",
+        ],
+      },
+      { title: "Setup", layout: "steps", items: ["Prepare", "Test"] },
+    ],
+  }
+  const countBefore = await drawingCount()
+  const preview = await tool("preview_drawing", { brief })
+  expect(preview.images[0].data?.startsWith(PNG)).toBe(true)
+  expect(preview.json.issues).toEqual([])
+  expect(await drawingCount()).toBe(countBefore)
+  const created = await tool("create_drawing", { name: "Workshop", brief })
+  expect(created.images[0].data === preview.images[0].data).toBe(true)
+  const id = created.json.id
+  const next = { id, brief: { ...brief, theme: "paper" } }
+  const checked = await tool("preview_drawing_edit", next)
+  expect(checked.json.issues).toEqual([])
+  expect(drawingEdits.pending(demoAdmin.id, id)).toBeNull()
+  const wait = vi.spyOn(drawingEdits, "wait").mockResolvedValueOnce(null)
+  try {
+    const proposal = await tool("edit_drawing", {
+      ...next,
+      summary: "Append workshop brief",
+    })
+    expect(proposal.json.status).toBe("pending")
+    expect(drawingEdits.pending(demoAdmin.id, id)?.elements).toHaveLength(
+      preview.json.elements,
+    )
+    expect((await tool("export_scene", { id })).json.elements).toBe(
+      preview.json.elements,
+    )
+  } finally {
+    wait.mockRestore()
+  }
+})
+
 test("a gallery previews once and remains a single pending proposal", async () => {
   const { json: drawing } = await tool("create_drawing", {
     name: "Portraits",

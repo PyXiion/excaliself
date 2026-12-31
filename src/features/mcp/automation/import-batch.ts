@@ -13,6 +13,7 @@ import {
 import { lockPlacement } from "@/features/folders/ownership"
 import { notifySpaces } from "@/features/list-updates/notify"
 import { LISTS_CHANGED } from "@/features/list-updates/protocol"
+import { briefInput, planBrief } from "../scene/brief"
 import { withIndices } from "../scene/elements"
 import { galleryInput, planPictures } from "../scene/gallery"
 import { parseImportedScene } from "../scene/import"
@@ -44,6 +45,7 @@ const itemInput = z.strictObject({
     .describe(
       "The .excalidraw file including its files, preferably as JSON text.",
     ),
+  brief: briefInput.optional(),
   gallery: galleryInput.optional(),
 })
 
@@ -65,8 +67,8 @@ export const batchInput = z.strictObject({
 type Batch = z.infer<typeof batchInput>
 
 function prepareItem(item: z.infer<typeof itemInput>) {
-  if (!item.gallery && item.scene === undefined)
-    throw new SceneInputError("Provide a scene, a gallery, or both.")
+  if (!item.gallery && !item.brief && item.scene === undefined)
+    throw new SceneInputError("Provide a scene, a brief or a gallery.")
   const { content, missingImages } = parseImportedScene(
     item.scene ?? { elements: [] },
   )
@@ -78,6 +80,7 @@ function prepareItem(item: z.infer<typeof itemInput>) {
       "A live image has no file. Embed every image before importing.",
     )
   const originals = toRoomElements(content.elements)
+  originals.push(...planBrief(item.brief, originals))
   const existing = prepareScene(content)
   if (existing.skippedImages)
     throw new SceneInputError("An embedded image cannot be stored.")

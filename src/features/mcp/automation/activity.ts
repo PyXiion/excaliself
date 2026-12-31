@@ -16,6 +16,7 @@ export function editKind(input: {
   remove: unknown[]
   add: unknown[]
   images: unknown[]
+  brief?: unknown
   gallery?: unknown
   embeds?: unknown[]
   libraryItems?: unknown[]
@@ -25,6 +26,7 @@ export function editKind(input: {
   if (
     input.add.length ||
     input.images.length ||
+    input.brief ||
     input.gallery ||
     input.embeds?.length ||
     input.libraryItems?.length

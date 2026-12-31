@@ -376,6 +376,62 @@ test("a live member receives scoped MCP cursors through the real Room encoder an
   }
 })
 
+test("a service can batch-create, append, verify and roll back a whole brief with native groups", async () => {
+  const brief = {
+    title: "Workshop",
+    theme: "paper",
+    sections: [
+      { title: "Setup", layout: "steps", items: ["Power up", "Connect"] },
+      { title: "Station", items: ["Check caption"] },
+    ],
+  }
+  const batch = {
+    space: "studio",
+    idempotencyKey: "brief-create",
+    drawings: [{ name: "Workshop", brief, gallery }],
+  }
+  const dry = await invoke("import_batch", { ...batch, dryRun: true })
+  const initial = (await invoke("import_batch", batch)).drawings[0]
+  expect(initial.elements).toBe(dry.drawings[0].elements)
+  expect(initial.images).toBe(1)
+  const { id, revision } = initial
+  const before = await stored(id)
+  expect(before.search).toContain("Check caption")
+  expect(
+    new Set(before.elements.map((el) => JSON.stringify(el.groupIds))).size,
+  ).toBe(4)
+  const preview = await invoke("preview_drawing_edit", { id, brief })
+  expect(preview).toMatchObject({
+    saved: false,
+    baseRevision: revision,
+    issues: [],
+  })
+  const input = {
+    id,
+    brief,
+    baseRevision: revision,
+    idempotencyKey: "brief-append",
+    summary: "Another page",
+  }
+  const receipt = await invoke("commit_drawing_edit", input)
+  expect(receipt.elements).toBeGreaterThan(initial.elements)
+  expect(await invoke("commit_drawing_edit", input)).toEqual({
+    ...receipt,
+    replayed: true,
+  })
+  const undo = await invoke("rollback_drawing_edit", {
+    id,
+    changeId: receipt.changeId,
+    baseRevision: receipt.revision,
+    idempotencyKey: "brief-undo",
+    summary: "Remove extra page",
+  })
+  expect(undo).toMatchObject({ elements: initial.elements, images: 1 })
+  expect((await stored(id)).elements.filter((e) => !e.isDeleted)).toEqual(
+    before.elements,
+  )
+})
+
 test("MCP preview, two competing agents, retry and revision-guarded inverse", async () => {
   const { id, revision } = await create("parallel")
   const edit = { id, change: [{ id: "start", x: 150 }], gallery }

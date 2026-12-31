@@ -58,6 +58,7 @@ import {
 export const serviceEditInput = z.strictObject({
   id: identifier,
   cursorId,
+  brief: editInput.shape.brief,
   add: editInput.shape.add,
   images: editInput.shape.images,
   gallery: editInput.shape.gallery,
@@ -129,7 +130,7 @@ export async function planServiceEdit(
   input: z.infer<typeof serviceEditInput>,
 ) {
   const { id, add, change, remove, images, gallery } = input
-  const plan = planEdit(current, { add, change, remove })
+  const plan = planEdit(current, { add, change, remove, brief: input.brief })
   const pictures =
     images.length || gallery
       ? planPictures(
@@ -147,7 +148,9 @@ export async function planServiceEdit(
     ...plan.elements,
   ])
   if (!changes.length)
-    throw new SceneInputError("Provide add, change, remove, images or gallery.")
+    throw new SceneInputError(
+      "Provide add, change, remove, images, a brief or a gallery.",
+    )
   const after = withEdit(current, changes)
   if (exceedsRoomLimits(current, after))
     throw new SceneInputError("This edit exceeds the drawing limit.")

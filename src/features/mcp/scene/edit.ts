@@ -7,6 +7,7 @@ import { z } from "zod"
 import type { SceneElement } from "@/features/collab/protocol"
 import type { Revision } from "@/features/drawing-edits/apply"
 import { embedLinks, htmlSource, readHtml } from "@/features/embeds/model"
+import { type Brief, planBrief } from "./brief"
 import { buildScene, cleanText, containerSize, type InputRefs } from "./build"
 import {
   arrowLabel,
@@ -25,6 +26,7 @@ import {
   color,
   coordinate,
   type ElementSkeleton,
+  MAX_ELEMENTS,
   ref,
   SceneInputError,
   shapeSkeleton,
@@ -68,6 +70,7 @@ export const elementChange = z.object({
 export type ElementChange = z.infer<typeof elementChange>
 
 export type EditInput = {
+  brief?: Brief
   embeds?: EmbedPlacement[]
   add: ElementSkeleton[]
   change: ElementChange[]
@@ -591,6 +594,15 @@ export function planEdit(
   const elements = [...next.values(), ...created, ...built].map((element) =>
     next.has(element.id) ? element : { ...element, index: null },
   )
+  if (input.brief) {
+    const page = planBrief(input.brief, [...after.values()])
+    if (built.length + page.length > MAX_ELEMENTS)
+      throw new SceneInputError(
+        `Use at most ${MAX_ELEMENTS} new elements including the brief.`,
+      )
+    elements.push(...page)
+    lines.push(`Add a brief with ${input.brief.sections.length} sections`)
+  }
   return {
     elements,
     base,

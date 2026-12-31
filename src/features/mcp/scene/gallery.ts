@@ -34,11 +34,13 @@ export type Gallery = z.infer<typeof galleryInput>
 
 const SIDE = 180
 const PAD = 12
-const GAP = 20
+export const GALLERY_GAP = 20
+const GAP = GALLERY_GAP
 const CARD = SIDE + PAD * 2
+export const galleryWidth = (columns: number) => columns * (CARD + GAP) - GAP
 const FONT = { fontFamily: FONT_FAMILY.normal, fontSize: 16 }
 
-function below(scene: readonly SceneElement[]) {
+export function belowContent(scene: readonly SceneElement[]) {
   let left = Infinity
   let bottom = -Infinity
   for (const el of scene) {
@@ -78,7 +80,7 @@ export function planPictures(
   )
   const photos = plan.elements.splice(placements.length)
   plan.changes.length = placements.length
-  const anchor = below([...layout, ...plan.elements])
+  const anchor = belowContent([...layout, ...plan.elements])
   const x = gallery.x ?? anchor.x
   let y = gallery.y ?? anchor.y
   const columns =
