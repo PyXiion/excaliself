@@ -5,7 +5,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { and, desc, eq, gt } from "drizzle-orm"
 import type { Db } from "@/db"
-import { accessTokens, PRIVATE_SPACE, users } from "@/db/schema"
+import { accessTokens, oauthGrants, PRIVATE_SPACE, users } from "@/db/schema"
 import type { Tx } from "@/features/folders/tree-lock"
 import { requireSpaceEditor } from "@/features/spaces/access"
 import { noteUse } from "./last-used"
@@ -22,6 +22,8 @@ export type ServiceClient = {
   id: string
   client: string
   credentialId: string
+  /** Server-only digest for rechecking a rotating access token at commit. */
+  oauthAccessHash?: string
   spaceIds: [string]
   serviceRole: ServiceRole
 }
@@ -173,6 +175,28 @@ export async function issueServiceToken(
 /** Check again after any wait on a Room or folder lock. A concurrent
  * revocation or demotion serializes with this transaction. */
 export async function serviceGrantActive(tx: Tx, client: ServiceClient) {
+  if (client.oauthAccessHash !== undefined) {
+    if (client.serviceRole !== "edit" || client.spaceIds[0] === PRIVATE_SPACE)
+      return false
+    const [grant] = await tx
+      .select({ spaceIds: oauthGrants.spaceIds })
+      .from(oauthGrants)
+      .innerJoin(users, eq(users.id, oauthGrants.userId))
+      .where(
+        and(
+          eq(users.id, client.id),
+          eq(users.role, "admin"),
+          eq(oauthGrants.id, client.credentialId),
+          eq(oauthGrants.accessTokenHash, client.oauthAccessHash),
+          gt(oauthGrants.accessTokenExpiresAt, new Date()),
+          gt(oauthGrants.serviceExpiresAt, new Date()),
+        ),
+      )
+      .for("share")
+    return (
+      grant?.spaceIds?.length === 1 && grant.spaceIds[0] === client.spaceIds[0]
+    )
+  }
   const [grant] = await tx
     .select({ spaceIds: accessTokens.spaceIds })
     .from(accessTokens)

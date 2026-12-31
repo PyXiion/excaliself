@@ -204,6 +204,9 @@ export const oauthGrants = pgTable(
     codeExpiresAt: timestamp("codeExpiresAt").notNull(),
     accessTokenHash: text("accessTokenHash").unique(),
     accessTokenExpiresAt: timestamp("accessTokenExpiresAt"),
+    // Non-null permanently narrows this connection to one shared Space.
+    // Expiry ends access. It must never restore ordinary member privileges.
+    serviceExpiresAt: timestamp("serviceExpiresAt"),
     refreshTokenHash: text("refreshTokenHash").unique(),
     // The Spaces it is limited to, "private" included. Null: all the member's.
     spaceIds: jsonb("spaceIds").$type<string[]>(),
@@ -213,6 +216,16 @@ export const oauthGrants = pgTable(
       .$defaultFn(() => new Date()),
   },
   (table) => ({
+    serviceScope: check(
+      "oauth_service_scope",
+      sql`
+      ${table.serviceExpiresAt} is null or (
+        ${table.codeHash} is null and ${table.refreshTokenHash} is not null
+        and ${table.spaceIds} is not null and jsonb_typeof(${table.spaceIds}) = 'array'
+        and jsonb_array_length(${table.spaceIds}) = 1
+        and jsonb_typeof(${table.spaceIds}->0) = 'string' and ${table.spaceIds}->>0 not in ('', 'private')
+      )`,
+    ),
     byClient: index("oauth_grants_client").on(table.clientId),
     byUser: index("oauth_grants_user").on(table.userId),
     untradedByExpiry: index("oauth_grants_untraded_expiry")

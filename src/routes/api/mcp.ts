@@ -56,16 +56,18 @@ export async function mcpHandler(request: Request): Promise<Response> {
     ?.match(/^Bearer\s+(\S+)$/i)?.[1]
   if (!token) return unauthorized(origin, false)
   const staticMember = await memberForToken(db, token, env.MCP_SERVICE_TOKENS)
+  const member =
+    staticMember ??
+    (await memberForOAuthToken(db, token, env.MCP_SERVICE_TOKENS))
+  if (!member) return unauthorized(origin, true)
   const source = request.headers.get("origin")
   if (
-    staticMember?.serviceRole &&
+    member.serviceRole &&
     source !== null &&
     source !== origin &&
     !env.TRUSTED_ORIGINS.includes(source)
   )
     return new Response("Forbidden", { status: 403 })
-  const member = staticMember ?? (await memberForOAuthToken(db, token))
-  if (!member) return unauthorized(origin, true)
 
   const caller: Caller = { member, origin }
   return handler.fetch(request, {

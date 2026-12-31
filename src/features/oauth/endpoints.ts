@@ -186,7 +186,11 @@ export async function token(db: Db, request: Request) {
     const refreshToken = form.get("refresh_token")
     if (!refreshToken)
       return oauthError("invalid_request", "Send refresh_token")
-    const tokens = await refreshTokens(db, { refreshToken, clientId })
+    const tokens = await refreshTokens(
+      db,
+      { refreshToken, clientId },
+      env.MCP_SERVICE_TOKENS,
+    )
     return tokens
       ? tokenResponse(tokens)
       : oauthError("invalid_grant", "The refresh token is invalid or revoked")

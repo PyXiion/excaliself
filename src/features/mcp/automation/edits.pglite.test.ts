@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto"
 import { eq, sql } from "drizzle-orm"
 import { beforeAll, expect, test, vi } from "vitest"
 import type { Db } from "@/db"
@@ -17,6 +18,16 @@ import {
 } from "@/features/access-tokens/tokens"
 import { rooms } from "@/features/collab/room-registry"
 import { parseStoredScene } from "@/features/collab/scene-store"
+import {
+  createGrant,
+  enableGrantAutomation,
+  exchangeCode,
+  listGrants,
+  memberForOAuthToken,
+  refreshTokens,
+  registerClient,
+  revokeGrant,
+} from "@/features/oauth/grants"
 import { mcpHandler } from "@/routes/api/mcp"
 import { commitInput, writeServiceEdit } from "./edits"
 import { asService } from "./receipts"
@@ -123,6 +134,133 @@ async function stored(id: string) {
   const [row] = await db.select().from(drawings).where(eq(drawings.id, id))
   return { ...parseStoredScene(row.data), search: row.searchText }
 }
+
+test("an opted-in OAuth connection can commit and undo, with a stable journal across token rotation", async () => {
+  const redirectUri = "https://agent.example.invalid/callback"
+  const { id: clientId } = await registerClient(db, {
+    name: "Editor",
+    redirectUris: [redirectUri],
+  })
+  async function connect() {
+    const codeVerifier = randomBytes(32).toString("base64url")
+    const code = await createGrant(db, {
+      userId: "admin",
+      clientId,
+      redirectUri,
+      spaceIds: null,
+      codeChallenge: createHash("sha256")
+        .update(codeVerifier)
+        .digest("base64url"),
+    })
+    const tokens = await exchangeCode(db, {
+      code,
+      codeVerifier,
+      clientId,
+      redirectUri,
+    })
+    if (!tokens) throw new Error("Missing token pair")
+    return tokens
+  }
+  const original = await connect()
+  const [{ id: grantId }] = await listGrants(db, "admin")
+  const ordinary = await connect()
+  const { id, revision } = await create("oauth-base")
+  const edit = { id, change: [{ id: "start", x: 71 }] }
+  const args = {
+    ...edit,
+    baseRevision: revision,
+    idempotencyKey: "oauth-edit",
+    summary: "Align the start",
+  }
+  await enableGrantAutomation(
+    db,
+    "admin",
+    { id: grantId, space: "studio", days: 7 },
+    true,
+  )
+  await expect(
+    invoke("commit_drawing_edit", args, ordinary.accessToken),
+  ).rejects.toThrow()
+  expect(
+    await invoke("inspect_drawing", { id }, ordinary.accessToken),
+  ).toMatchObject({ revision })
+  expect(await memberForOAuthToken(db, original.accessToken, true)).toBeNull()
+  const rotate = async (refreshToken: string) => {
+    const tokens = await refreshTokens(db, { refreshToken, clientId }, true)
+    if (!tokens) throw new Error("Missing service tokens")
+    return tokens
+  }
+  const { accessToken, refreshToken } = await rotate(original.refreshToken)
+  const denied = await mcpHandler(
+    new Request("http://localhost/api/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        origin: "https://untrusted.invalid",
+      },
+    }),
+  )
+  expect(denied.status).toBe(403)
+  expect((await invoke("list_spaces", {}, accessToken)).spaces).toEqual([
+    expect.objectContaining({ id: "studio" }),
+  ])
+  const batch = {
+    space: "studio",
+    idempotencyKey: "oauth-create",
+    drawings: [{ name: "Portrait", gallery }],
+  }
+  await expect(
+    invoke("import_batch", { ...batch, space: "other" }, accessToken),
+  ).rejects.toThrow()
+  expect(await invoke("import_batch", batch, accessToken)).toMatchObject({
+    saved: true,
+  })
+  expect(await invoke("preview_drawing_edit", edit, accessToken)).toMatchObject(
+    { saved: false, baseRevision: revision },
+  )
+  const receipt = await invoke("commit_drawing_edit", args, accessToken)
+  expect(receipt.replayed).toBe(false)
+  expect((await stored(id)).elements[0].x).toBe(71)
+  const old = await memberForOAuthToken(db, accessToken, true)
+  const queued = old && asService(old)
+  if (!queued) throw new Error("Missing active service")
+  const next = await rotate(refreshToken)
+  const pending = commitInput.parse({
+    ...args,
+    baseRevision: receipt.revision,
+    idempotencyKey: "queued",
+  })
+  await expect(writeServiceEdit(db, queued, pending)).rejects.toThrow(
+    "access ended",
+  )
+  expect(await invoke("commit_drawing_edit", args, next.accessToken)).toEqual({
+    ...receipt,
+    replayed: true,
+  })
+  const history = await invoke("drawing_history", { id }, next.accessToken)
+  expect(JSON.stringify(history)).toContain(receipt.changeId)
+  expect(JSON.stringify(history)).not.toContain(queued.oauthAccessHash)
+  const rollback = {
+    id,
+    changeId: receipt.changeId,
+    baseRevision: receipt.revision,
+    idempotencyKey: "oauth-undo",
+    summary: "Restore initial position",
+  }
+  await invoke("rollback_drawing_edit", rollback, next.accessToken)
+  expect((await stored(id)).elements[0].x).toBe(10)
+  const active = await memberForOAuthToken(db, next.accessToken, true)
+  const service = active && asService(active)
+  if (!service) throw new Error("Missing renewed service")
+  await revokeGrant(db, "admin", grantId)
+  await expect(writeServiceEdit(db, service, pending)).rejects.toThrow(
+    "access ended",
+  )
+  expect(await memberForOAuthToken(db, next.accessToken, true)).toBeNull()
+  expect(
+    await memberForOAuthToken(db, ordinary.accessToken, true),
+  ).toMatchObject({ spaceIds: null })
+})
 
 test("MCP preview, two competing agents, retry and revision-guarded inverse", async () => {
   const { id, revision } = await create("parallel")

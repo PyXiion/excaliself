@@ -4,15 +4,22 @@ import { createServerFn } from "@tanstack/react-start"
 import { getRequest } from "@tanstack/react-start/server"
 import { z } from "zod"
 import { db } from "@/db"
+import { env } from "@/env"
 import {
   clientSpacesSchema,
   requireOwnSpaces,
 } from "@/features/spaces/client-spaces"
 import { sharedSpacesOf } from "@/features/spaces/shared-spaces"
+import { adminMiddleware } from "@/middleware/admin"
 import { authMiddleware } from "@/middleware/auth"
 import { checkAuthorizeRequest, clientRedirect } from "./authorize"
 import { originOf } from "./endpoints"
-import { createGrant, listGrants, revokeGrant } from "./grants"
+import {
+  createGrant,
+  enableGrantAutomation,
+  listGrants,
+  revokeGrant,
+} from "./grants"
 
 // The consent page and the Settings list. Each acts for the signed-in
 // member only. Allow and Cancel are POSTs, so TanStack Start's CSRF check
@@ -95,6 +102,26 @@ export const denyAuthorize = createServerFn({ method: "POST" })
 export const getConnectedApps = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(({ context }) => listGrants(db, context.session.user.id))
+
+// Deliberately separate from OAuth consent. Only the admin's authenticated
+// Settings page can opt in, never the client or an authorization parameter.
+export const enableAppAutomation = createServerFn({ method: "POST" })
+  .middleware([adminMiddleware])
+  .validator(
+    z.strictObject({
+      id: z.string().uuid(),
+      space: z.string().min(1).max(200),
+      days: z.literal([1, 7, 30]),
+    }),
+  )
+  .handler(({ data, context }) =>
+    enableGrantAutomation(
+      db,
+      context.session.user.id,
+      data,
+      env.MCP_SERVICE_TOKENS,
+    ),
+  )
 
 export const disconnectApp = createServerFn({ method: "POST" })
   .middleware([authMiddleware])

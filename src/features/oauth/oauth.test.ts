@@ -4,18 +4,21 @@ import { eq } from "drizzle-orm"
 import { beforeAll, expect, test, vi } from "vitest"
 import type { Db } from "@/db"
 import { createPreviewDb } from "@/db/preview"
-import { oauthClients, oauthGrants, users } from "@/db/schema"
+import { oauthClients, oauthGrants, spaces, users } from "@/db/schema"
 import { checkAuthorizeRequest } from "./authorize"
 import { deleteUnusedOAuthRows } from "./cleanup"
 import {
   createGrant,
+  enableGrantAutomation,
   listGrants,
   memberForOAuthToken,
   redirectUriMatches,
   revokeGrant,
 } from "./grants"
 
-const env = vi.hoisted((): { BASE_URL?: string } => ({}))
+const env = vi.hoisted(
+  (): { BASE_URL?: string; MCP_SERVICE_TOKENS?: boolean } => ({}),
+)
 vi.mock("@/env", () => ({ env }))
 const { authorizationServerMetadata, register, token } = await import(
   "./endpoints"
@@ -151,6 +154,125 @@ test("the picked Spaces stay with the grant when its tokens rotate", async () =>
   expect(await listGrants(db, userId)).toMatchObject([
     { spaceIds: ["private"] },
   ])
+})
+
+test("only the grant owner, as an admin, can opt in to one previously granted shared Space", async () => {
+  const { userId, exchange } = await authorize(["private", "design"])
+  await db.insert(spaces).values([
+    { id: "design", name: "Design" },
+    { id: "elsewhere", name: "Elsewhere" },
+  ])
+  const [grant] = await db
+    .select({ id: oauthGrants.id })
+    .from(oauthGrants)
+    .where(eq(oauthGrants.userId, userId))
+  const input = { id: grant.id, space: "design", days: 7 } as const
+  const role = (id: string, role: "admin" | "user") =>
+    db.update(users).set({ role }).where(eq(users.id, id))
+  await role(userId, "admin")
+  await expect(enableGrantAutomation(db, userId, input, true)).rejects.toThrow(
+    "App not found",
+  )
+  const first = await callToken({
+    ...exchange,
+    serviceRole: "edit",
+    serviceExpiresAt: "2099-01-01",
+  })
+  expect((await listGrants(db, userId))[0].serviceExpiresAt).toBeNull()
+  const other = await addMember()
+  await role(other, "admin")
+  await expect(enableGrantAutomation(db, other, input, true)).rejects.toThrow(
+    "App not found",
+  )
+  await role(userId, "user")
+  await expect(enableGrantAutomation(db, userId, input, true)).rejects.toThrow(
+    "unavailable",
+  )
+  await role(userId, "admin")
+  await expect(enableGrantAutomation(db, userId, input, false)).rejects.toThrow(
+    "unavailable",
+  )
+  for (const space of ["private", "elsewhere", "unknown"]) {
+    await expect(
+      enableGrantAutomation(db, userId, { ...input, space }, true),
+    ).rejects.toThrow()
+  }
+  expect(
+    await memberForOAuthToken(db, first.body.access_token, true),
+  ).toMatchObject({ spaceIds: ["private", "design"] })
+  await enableGrantAutomation(db, userId, input, true)
+  expect(
+    await memberForOAuthToken(db, first.body.access_token, true),
+  ).toBeNull()
+  await expect(enableGrantAutomation(db, userId, input, true)).rejects.toThrow(
+    "App not found",
+  )
+  const [limited] = await listGrants(db, userId)
+  expect(limited.spaceIds).toEqual(["design"])
+  expect(limited.serviceExpiresAt?.getTime()).toBeGreaterThan(
+    Date.now() + 6 * 86400000,
+  )
+  for (const spaceIds of [null, [], ["private"], ["design", "elsewhere"]]) {
+    await expect(
+      db
+        .update(oauthGrants)
+        .set({ spaceIds })
+        .where(eq(oauthGrants.id, input.id)),
+    ).rejects.toThrow()
+  }
+})
+
+test("refresh requires an active service, never extends its term or restores wider access", async () => {
+  const { userId, clientId, exchange } = await authorize()
+  await db.update(users).set({ role: "admin" }).where(eq(users.id, userId))
+  const first = await callToken(exchange)
+  const [{ id }] = await listGrants(db, userId)
+  await enableGrantAutomation(db, userId, { id, space: "team", days: 1 }, true)
+  const [{ serviceExpiresAt }] = await listGrants(db, userId)
+  const refresh = (value: string) =>
+    callToken({
+      grant_type: "refresh_token",
+      client_id: clientId,
+      refresh_token: value,
+    })
+  expect((await refresh(first.body.refresh_token)).body.error).toBe(
+    "invalid_grant",
+  )
+  env.MCP_SERVICE_TOKENS = true
+  try {
+    const second = await refresh(first.body.refresh_token)
+    expect(second.status).toBe(200)
+    const token = second.body.access_token
+    expect(await memberForOAuthToken(db, token)).toBeNull()
+    expect(await memberForOAuthToken(db, token, true)).toMatchObject({
+      credentialId: id,
+      serviceRole: "edit",
+      spaceIds: ["team"],
+    })
+    expect((await listGrants(db, userId))[0].serviceExpiresAt).toEqual(
+      serviceExpiresAt,
+    )
+    await db.update(users).set({ role: "user" }).where(eq(users.id, userId))
+    expect(await memberForOAuthToken(db, token, true)).toBeNull()
+    expect((await refresh(second.body.refresh_token)).body.error).toBe(
+      "invalid_grant",
+    )
+    await db.update(users).set({ role: "admin" }).where(eq(users.id, userId))
+    expect(await memberForOAuthToken(db, token, true)).toBeTruthy()
+    await db
+      .update(oauthGrants)
+      .set({ serviceExpiresAt: new Date(0) })
+      .where(eq(oauthGrants.id, id))
+    expect(await memberForOAuthToken(db, token, true)).toBeNull()
+    expect((await refresh(second.body.refresh_token)).body.error).toBe(
+      "invalid_grant",
+    )
+    await expect(
+      enableGrantAutomation(db, userId, { id, space: "team", days: 1 }, true),
+    ).rejects.toThrow()
+  } finally {
+    env.MCP_SERVICE_TOKENS = false
+  }
 })
 
 test("a code works once", async () => {

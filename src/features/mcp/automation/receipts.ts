@@ -19,6 +19,7 @@ export type Client = {
   spaceIds: string[] | null
   client: string
   credentialId?: string
+  oauthAccessHash?: string
   serviceRole?: ServiceRole | null
 }
 
@@ -36,6 +37,7 @@ export function asService(client: Client): ServiceClient | null {
     id: client.id,
     client: client.client,
     credentialId: client.credentialId,
+    oauthAccessHash: client.oauthAccessHash,
     serviceRole: client.serviceRole,
     spaceIds: [client.spaceIds[0]],
   }
