@@ -9,12 +9,18 @@ import {
   useState,
 } from "react"
 import { m } from "@/paraglide/messages"
+import { AgentMarks } from "./AgentMarks"
+import {
+  type ActivityLayer,
+  activate,
+  dropCursor,
+  finishMarks,
+} from "./agent-marks"
 import {
   type ActiveCursor,
   type Badge,
   motionAt,
   placeBadge,
-  showActivity,
   visibleTip,
 } from "./agent-motion"
 import type { AgentActivity, AgentPoint } from "./protocol"
@@ -43,12 +49,15 @@ export function AgentCursors({
   api: Canvas
   ref: Ref<AgentCursorHandle>
 }) {
-  const [active, setActive] = useState<ActiveCursor[]>([])
+  const [{ cursors, marks }, setLayer] = useState<ActivityLayer>({
+    cursors: [],
+    marks: [],
+  })
   const sequence = useRef(0)
   const occupied = useRef(new Map<number, Badge>())
   useEffect(() => {
     const hide = () => {
-      if (document.hidden) setActive([])
+      if (document.hidden) setLayer({ cursors: [], marks: [] })
     }
     document.addEventListener("visibilitychange", hide)
     return () => document.removeEventListener("visibilitychange", hide)
@@ -57,24 +66,32 @@ export function AgentCursors({
     ref,
     () => ({
       show(activity) {
+        if (document.hidden) return
         const next = ++sequence.current
-        setActive((previous) => showActivity(previous, activity, next))
+        const now = performance.now()
+        setLayer((previous) => activate(previous, activity, next, now))
       },
     }),
     [],
   )
   const finish = useCallback(
-    (id: number) =>
-      setActive((previous) => previous.filter((c) => c.sequence !== id)),
+    (id: number) => setLayer((previous) => dropCursor(previous, id)),
     [],
   )
-  if (!active.length) return null
+  const clearMarks = useCallback(
+    (id: number) => setLayer((previous) => finishMarks(previous, id)),
+    [],
+  )
+  if (!cursors.length && !marks.length) return null
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-[3] select-none overflow-hidden"
     >
-      {active.map((cursor) => (
+      {marks.length > 0 && (
+        <AgentMarks api={api} marks={marks} finish={clearMarks} />
+      )}
+      {cursors.map((cursor) => (
         <AgentCursor
           key={cursor.agent}
           cursor={cursor}
