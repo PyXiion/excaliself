@@ -487,9 +487,8 @@ const BASE_62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 /**
  * Fractional indices in array order: "c" and three base-62 digits, an
- * integer key in Excalidraw's scheme. Not the fractional-indexing package:
- * the server bundle would load it from Excalidraw's chunk, and with it
- * Excalidraw, which needs a browser.
+ * integer key in Excalidraw's scheme. For a whole new scene this can be
+ * done in one pass. An incremental edit uses fractional-indexing instead.
  */
 export function withIndices<T extends object>(
   elements: T[],

@@ -219,7 +219,7 @@ const config = defineConfig({
                 // with "window is not defined". A group of their own, taken
                 // first, keeps Excalidraw off the server.
                 name: "_libs/excalidraw-drawing",
-                test: /[\\/]node_modules[\\/](roughjs|perfect-freehand|points-on-curve)[\\/]/,
+                test: /[\\/]node_modules[\\/](roughjs|perfect-freehand|points-on-curve|@excalidraw[\\/]fractional-indexing)[\\/]/,
                 priority: 1,
               },
             ],

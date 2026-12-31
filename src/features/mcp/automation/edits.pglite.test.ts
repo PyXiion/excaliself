@@ -1,0 +1,364 @@
+import { eq, sql } from "drizzle-orm"
+import { beforeAll, expect, test, vi } from "vitest"
+import type { Db } from "@/db"
+import { createPreviewDb } from "@/db/preview"
+import {
+  automationRequests,
+  drawingChanges,
+  drawingFiles,
+  drawings,
+  spaces,
+  users,
+} from "@/db/schema"
+import {
+  issueServiceToken,
+  memberForToken,
+  revokeAccessToken,
+} from "@/features/access-tokens/tokens"
+import { rooms } from "@/features/collab/room-registry"
+import { parseStoredScene } from "@/features/collab/scene-store"
+import { mcpHandler } from "@/routes/api/mcp"
+import { commitInput, writeServiceEdit } from "./edits"
+import { asService } from "./receipts"
+
+vi.mock("@/db", () => ({
+  get db() {
+    return db
+  },
+}))
+vi.mock("@/env", () => ({
+  env: { MCP_SERVICE_TOKENS: true, MAX_IMAGE_MB: 4, TRUSTED_ORIGINS: [] },
+}))
+let db: Db
+let first: string, second: string
+
+const gallery = {
+  images: [
+    {
+      caption: "Robot",
+      dataUrl:
+        "data:image/svg+xml," +
+        encodeURIComponent(
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 84"><circle cx="36" cy="30" r="25" fill="#93c5fd"/></svg>',
+        ),
+    },
+  ],
+}
+async function agent(
+  name: string,
+  space = "studio",
+  role: "edit" | "import" = "edit",
+) {
+  return issueServiceToken(db, "admin", { name, space, role, days: 1 }, true)
+}
+
+beforeAll(async () => {
+  db = await createPreviewDb()
+  await db
+    .insert(users)
+    .values({
+      id: "admin",
+      role: "admin",
+      name: "Owner",
+      email: "owner@example.invalid",
+    })
+  await db.insert(spaces).values([
+    { id: "studio", name: "Studio" },
+    { id: "other", name: "Other" },
+  ])
+  first = (await agent("First")).token
+  second = (await agent("Second")).token
+}, 30000)
+
+async function invoke(name: string, args: object, token = first) {
+  const response = await mcpHandler(
+    new Request("http://localhost/api/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    }),
+  )
+  expect(response.status).toBe(200)
+  const text = await response.text()
+  const { result, error } = JSON.parse(text.match(/^data: (.*)$/m)?.[1] ?? text)
+  if (error || result.isError)
+    throw new Error(error?.message ?? result.content[0].text)
+  return JSON.parse(result.content[0].text)
+}
+
+async function create(key: string, images = false) {
+  const batch = await invoke("import_batch", {
+    space: "studio",
+    idempotencyKey: key,
+    drawings: [
+      {
+        name: "Flow",
+        scene: {
+          elements: [
+            {
+              type: "rectangle",
+              id: "start",
+              x: 10,
+              y: 20,
+              width: 120,
+              height: 60,
+            },
+          ],
+          appState: { viewBackgroundColor: "#fefefe" },
+        },
+        ...(images ? { gallery } : {}),
+      },
+    ],
+  })
+  return batch.drawings[0]
+}
+async function stored(id: string) {
+  const [row] = await db.select().from(drawings).where(eq(drawings.id, id))
+  return { ...parseStoredScene(row.data), search: row.searchText }
+}
+
+test("MCP preview, two competing agents, retry and revision-guarded inverse", async () => {
+  const { id, revision } = await create("parallel")
+  const edit = { id, change: [{ id: "start", x: 150 }], gallery }
+  const preview = await invoke("preview_drawing_edit", edit)
+  expect(preview).toMatchObject({ saved: false, baseRevision: revision })
+  expect((await stored(id)).elements).toHaveLength(1)
+  const input = {
+    ...edit,
+    baseRevision: revision,
+    idempotencyKey: "commit-1",
+    summary: "Add a portrait",
+  }
+  const outcomes = await Promise.allSettled(
+    [first, second].map((token) => invoke("commit_drawing_edit", input, token)),
+  )
+  const winner = outcomes.findIndex((r) => r.status === "fulfilled")
+  if (winner < 0)
+    throw new Error(
+      JSON.stringify(
+        outcomes.map((r) =>
+          r.status === "rejected" ? String(r.reason) : "ok",
+        ),
+      ),
+    )
+  const result = outcomes[winner]
+  if (result.status !== "fulfilled") throw new Error("No winner")
+  expect(outcomes[1 - winner]).toMatchObject({
+    status: "rejected",
+    reason: expect.objectContaining({
+      message: expect.stringContaining("REVISION_CONFLICT"),
+    }),
+  })
+  const receipt = result.value
+  expect(receipt).toMatchObject({ id, elements: 4, images: 1, replayed: false })
+  const active = [first, second][winner]
+  const replay = await invoke("commit_drawing_edit", input, active)
+  expect(replay).toEqual({ ...receipt, replayed: true })
+  await expect(
+    invoke("commit_drawing_edit", { ...input, summary: "Different" }, active),
+  ).rejects.toThrow("KEY_REUSED")
+  expect(await invoke("inspect_drawing", { id })).toMatchObject({
+    revision: receipt.revision,
+    missingImages: 0,
+    elements: 4,
+    images: 1,
+  })
+  const after = await stored(id)
+  expect(after.elements[0]).toMatchObject({ x: 150, version: 2 })
+  expect(after.elements[2]).toMatchObject({ type: "image", status: "saved" })
+  expect(after.elements.map((e) => e.index)).toEqual([
+    "c000",
+    "c001",
+    "c002",
+    "c003",
+  ])
+  expect(after.search).toContain("Robot")
+  expect(after.envelope.appState).toMatchObject({
+    viewBackgroundColor: "#fefefe",
+  })
+  const rollback = {
+    id,
+    baseRevision: receipt.revision,
+    changeId: receipt.changeId,
+    idempotencyKey: "undo-1",
+    summary: "Restore original",
+  }
+  await expect(
+    invoke("rollback_drawing_edit", { ...rollback, baseRevision: revision }),
+  ).rejects.toThrow("REVISION_CONFLICT")
+  const undone = await invoke("rollback_drawing_edit", rollback)
+  expect(undone).toMatchObject({ elements: 1, images: 0, replayed: false })
+  expect(undone.revision).not.toBe(revision)
+  expect(await invoke("rollback_drawing_edit", rollback)).toEqual({
+    ...undone,
+    replayed: true,
+  })
+  const restored = await stored(id)
+  expect(restored.elements[0]).toMatchObject({ x: 10, version: 3 })
+  expect(restored.elements.slice(1).every((e) => e.isDeleted)).toBe(true)
+  expect(restored.search).not.toContain("Robot")
+  const history = await invoke("drawing_history", { id })
+  expect(history.changes.map((r: { kind: string }) => r.kind)).toEqual([
+    "rollback",
+    "edit",
+    "import",
+  ])
+  expect(history.changes[0].rollbackOf).toBe(receipt.changeId)
+  expect(
+    history.changes.every((r: { hasInverse: boolean }) => !r.hasInverse),
+  ).toBe(true)
+  expect(JSON.stringify(history)).not.toContain("data:image")
+  expect(rooms.rooms.size).toBe(0)
+})
+
+test("removed portrait survives file cleanup and an old inverse cannot replace later work", async () => {
+  const { id, revision } = await create("portrait", true)
+  const image = (await stored(id)).elements.find((e) => e.type === "image")
+  const removed = await invoke("commit_drawing_edit", {
+    id,
+    baseRevision: revision,
+    idempotencyKey: "remove",
+    summary: "Remove",
+    remove: [image?.id],
+  })
+  await db.delete(drawingFiles).where(eq(drawingFiles.drawingId, id))
+  const undo = await invoke("rollback_drawing_edit", {
+    id,
+    baseRevision: removed.revision,
+    idempotencyKey: "undo-remove",
+    summary: "Restore",
+    changeId: removed.changeId,
+  })
+  expect(await invoke("inspect_drawing", { id })).toMatchObject({
+    images: 1,
+    missingImages: 0,
+    revision: undo.revision,
+  })
+  const firstEdit = await invoke("commit_drawing_edit", {
+    id,
+    baseRevision: undo.revision,
+    summary: "Move",
+    idempotencyKey: "move",
+    change: [{ id: "start", x: 70 }],
+  })
+  const next = await invoke(
+    "commit_drawing_edit",
+    {
+      id,
+      baseRevision: firstEdit.revision,
+      summary: "Move again",
+      idempotencyKey: "move-again",
+      change: [{ id: "start", x: 90 }],
+    },
+    second,
+  )
+  await expect(
+    invoke("rollback_drawing_edit", {
+      id,
+      baseRevision: next.revision,
+      changeId: firstEdit.changeId,
+      idempotencyKey: "old",
+      summary: "Older",
+    }),
+  ).rejects.toThrow("ROLLBACK_UNAVAILABLE")
+  expect((await stored(id)).elements[0].x).toBe(90)
+  const rows = await db
+    .select()
+    .from(drawingChanges)
+    .where(eq(drawingChanges.drawingId, id))
+  expect(rows.filter((row) => row.undo).map((row) => row.id)).toEqual([
+    next.changeId,
+  ])
+})
+
+test("import-only, out-of-space, revoked, trashed and malformed requests cannot commit", async () => {
+  const { id, revision } = await create("scope")
+  const args = {
+    id,
+    summary: "Move",
+    baseRevision: revision,
+    idempotencyKey: "scope-test",
+    change: [{ id: "start", x: 99 }],
+  }
+  const importer = await agent("Importer", "studio", "import")
+  const other = await agent("Other", "other")
+  await expect(
+    invoke("commit_drawing_edit", args, importer.token),
+  ).rejects.toThrow()
+  await expect(
+    invoke("commit_drawing_edit", args, other.token),
+  ).rejects.toThrow("Drawing not found")
+  await expect(invoke("drawing_history", { id }, other.token)).rejects.toThrow(
+    "Drawing not found",
+  )
+  await expect(
+    invoke("commit_drawing_edit", { ...args, embeds: [] }),
+  ).rejects.toThrow()
+  await expect(
+    invoke("commit_drawing_edit", {
+      ...args,
+      change: [{ id: "start", html: "<p>no</p>" }],
+    }),
+  ).rejects.toThrow()
+  const issued = await agent("Temporary")
+  const member = await memberForToken(db, issued.token, true)
+  const service = member && asService(member)
+  if (!service) throw new Error("missing grant")
+  await revokeAccessToken(db, "admin", issued.id)
+  await expect(
+    writeServiceEdit(db, service, commitInput.parse(args)),
+  ).rejects.toThrow("access ended")
+  expect((await stored(id)).elements[0].x).toBe(10)
+  await db
+    .update(drawings)
+    .set({ deletedAt: new Date() })
+    .where(eq(drawings.id, id))
+  await expect(invoke("commit_drawing_edit", args)).rejects.toThrow(
+    "Drawing not found",
+  )
+  expect(rooms.rooms.size).toBe(0)
+})
+
+test("audit failure rolls back scene, images and receipt and allows a retry", async () => {
+  const { id, revision } = await create("atomic")
+  const args = {
+    id,
+    summary: "Broken audit",
+    baseRevision: revision,
+    idempotencyKey: "atomic-edit",
+    gallery,
+  }
+  const count = await db.$count(automationRequests)
+  await db.execute(
+    sql`alter table drawing_changes add constraint test_log check (summary <> 'Broken audit')`,
+  )
+  try {
+    await expect(invoke("commit_drawing_edit", args)).rejects.toThrow(
+      /^Operation failed/,
+    )
+    expect(await db.$count(automationRequests)).toBe(count)
+    expect(await invoke("inspect_drawing", { id })).toMatchObject({
+      revision,
+      elements: 1,
+      images: 0,
+    })
+    expect(await db.$count(drawingFiles, eq(drawingFiles.drawingId, id))).toBe(
+      0,
+    )
+  } finally {
+    await db.execute(sql`alter table drawing_changes drop constraint test_log`)
+  }
+  expect(await invoke("commit_drawing_edit", args)).toMatchObject({
+    replayed: false,
+    images: 1,
+  })
+})
