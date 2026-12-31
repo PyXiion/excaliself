@@ -91,12 +91,8 @@
           "name": "access_tokens_userId_users_id_fk",
           "tableFrom": "access_tokens",
           "tableTo": "users",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["userId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -106,9 +102,7 @@
         "access_tokens_tokenHash_unique": {
           "name": "access_tokens_tokenHash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "tokenHash"
-          ]
+          "columns": ["tokenHash"]
         }
       },
       "policies": {},
@@ -231,12 +225,8 @@
           "name": "accounts_userId_users_id_fk",
           "tableFrom": "accounts",
           "tableTo": "users",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["userId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -323,12 +313,8 @@
           "name": "comment_reads_userId_users_id_fk",
           "tableFrom": "comment_reads",
           "tableTo": "users",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["userId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -336,12 +322,8 @@
           "name": "comment_reads_threadId_comment_threads_id_fk",
           "tableFrom": "comment_reads",
           "tableTo": "comment_threads",
-          "columnsFrom": [
-            "threadId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["threadId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -349,10 +331,7 @@
       "compositePrimaryKeys": {
         "comment_reads_userId_threadId_pk": {
           "name": "comment_reads_userId_threadId_pk",
-          "columns": [
-            "userId",
-            "threadId"
-          ]
+          "columns": ["userId", "threadId"]
         }
       },
       "uniqueConstraints": {},
@@ -481,12 +460,8 @@
           "name": "comment_threads_drawingId_drawings_id_fk",
           "tableFrom": "comment_threads",
           "tableTo": "drawings",
-          "columnsFrom": [
-            "drawingId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["drawingId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -494,12 +469,8 @@
           "name": "comment_threads_createdBy_users_id_fk",
           "tableFrom": "comment_threads",
           "tableTo": "users",
-          "columnsFrom": [
-            "createdBy"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["createdBy"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -507,12 +478,8 @@
           "name": "comment_threads_resolvedBy_users_id_fk",
           "tableFrom": "comment_threads",
           "tableTo": "users",
-          "columnsFrom": [
-            "resolvedBy"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["resolvedBy"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -603,12 +570,8 @@
           "name": "comments_threadId_comment_threads_id_fk",
           "tableFrom": "comments",
           "tableTo": "comment_threads",
-          "columnsFrom": [
-            "threadId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["threadId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -616,12 +579,8 @@
           "name": "comments_authorId_users_id_fk",
           "tableFrom": "comments",
           "tableTo": "users",
-          "columnsFrom": [
-            "authorId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["authorId"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -800,12 +759,8 @@
           "name": "drawing_changes_requestId_automation_requests_id_fk",
           "tableFrom": "drawing_changes",
           "tableTo": "automation_requests",
-          "columnsFrom": [
-            "requestId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["requestId"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -813,12 +768,8 @@
           "name": "drawing_changes_drawingId_drawings_id_fk",
           "tableFrom": "drawing_changes",
           "tableTo": "drawings",
-          "columnsFrom": [
-            "drawingId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["drawingId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -898,12 +849,8 @@
           "name": "drawing_files_drawingId_drawings_id_fk",
           "tableFrom": "drawing_files",
           "tableTo": "drawings",
-          "columnsFrom": [
-            "drawingId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["drawingId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1099,12 +1046,8 @@
           "name": "drawings_folderId_folders_id_fk",
           "tableFrom": "drawings",
           "tableTo": "folders",
-          "columnsFrom": [
-            "folderId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["folderId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1112,12 +1055,8 @@
           "name": "drawings_createdBy_users_id_fk",
           "tableFrom": "drawings",
           "tableTo": "users",
-          "columnsFrom": [
-            "createdBy"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["createdBy"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -1125,12 +1064,8 @@
           "name": "drawings_deletedBy_users_id_fk",
           "tableFrom": "drawings",
           "tableTo": "users",
-          "columnsFrom": [
-            "deletedBy"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["deletedBy"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1311,12 +1246,8 @@
           "name": "folders_createdBy_users_id_fk",
           "tableFrom": "folders",
           "tableTo": "users",
-          "columnsFrom": [
-            "createdBy"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["createdBy"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -1324,12 +1255,8 @@
           "name": "folders_deletedBy_users_id_fk",
           "tableFrom": "folders",
           "tableTo": "users",
-          "columnsFrom": [
-            "deletedBy"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["deletedBy"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -1337,12 +1264,8 @@
           "name": "folders_parentId_folders_id_fk",
           "tableFrom": "folders",
           "tableTo": "folders",
-          "columnsFrom": [
-            "parentId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["parentId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1447,12 +1370,8 @@
           "name": "invites_invitedBy_users_id_fk",
           "tableFrom": "invites",
           "tableTo": "users",
-          "columnsFrom": [
-            "invitedBy"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["invitedBy"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1460,12 +1379,8 @@
           "name": "invites_usedBy_users_id_fk",
           "tableFrom": "invites",
           "tableTo": "users",
-          "columnsFrom": [
-            "usedBy"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["usedBy"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1475,9 +1390,7 @@
         "invites_token_unique": {
           "name": "invites_token_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "token"
-          ]
+          "columns": ["token"]
         }
       },
       "policies": {},
@@ -1721,12 +1634,8 @@
           "name": "oauth_grants_userId_users_id_fk",
           "tableFrom": "oauth_grants",
           "tableTo": "users",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["userId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1734,12 +1643,8 @@
           "name": "oauth_grants_clientId_oauth_clients_id_fk",
           "tableFrom": "oauth_grants",
           "tableTo": "oauth_clients",
-          "columnsFrom": [
-            "clientId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["clientId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1749,23 +1654,17 @@
         "oauth_grants_codeHash_unique": {
           "name": "oauth_grants_codeHash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "codeHash"
-          ]
+          "columns": ["codeHash"]
         },
         "oauth_grants_accessTokenHash_unique": {
           "name": "oauth_grants_accessTokenHash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "accessTokenHash"
-          ]
+          "columns": ["accessTokenHash"]
         },
         "oauth_grants_refreshTokenHash_unique": {
           "name": "oauth_grants_refreshTokenHash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "refreshTokenHash"
-          ]
+          "columns": ["refreshTokenHash"]
         }
       },
       "policies": {},
@@ -1847,12 +1746,8 @@
           "name": "password_resets_userId_users_id_fk",
           "tableFrom": "password_resets",
           "tableTo": "users",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["userId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1860,12 +1755,8 @@
           "name": "password_resets_createdBy_users_id_fk",
           "tableFrom": "password_resets",
           "tableTo": "users",
-          "columnsFrom": [
-            "createdBy"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["createdBy"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1875,9 +1766,7 @@
         "password_resets_token_unique": {
           "name": "password_resets_token_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "token"
-          ]
+          "columns": ["token"]
         }
       },
       "policies": {},
@@ -1959,12 +1848,8 @@
           "name": "sessions_userId_users_id_fk",
           "tableFrom": "sessions",
           "tableTo": "users",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["userId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1974,9 +1859,7 @@
         "sessions_token_unique": {
           "name": "sessions_token_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "token"
-          ]
+          "columns": ["token"]
         }
       },
       "policies": {},
@@ -2022,12 +1905,8 @@
           "name": "share_redirects_drawingId_drawings_id_fk",
           "tableFrom": "share_redirects",
           "tableTo": "drawings",
-          "columnsFrom": [
-            "drawingId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["drawingId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2103,12 +1982,8 @@
           "name": "shares_drawingId_drawings_id_fk",
           "tableFrom": "shares",
           "tableTo": "drawings",
-          "columnsFrom": [
-            "drawingId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["drawingId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2118,9 +1993,7 @@
         "shares_token_unique": {
           "name": "shares_token_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "token"
-          ]
+          "columns": ["token"]
         }
       },
       "policies": {},
@@ -2173,12 +2046,8 @@
           "name": "space_members_spaceId_spaces_id_fk",
           "tableFrom": "space_members",
           "tableTo": "spaces",
-          "columnsFrom": [
-            "spaceId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["spaceId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2186,12 +2055,8 @@
           "name": "space_members_userId_users_id_fk",
           "tableFrom": "space_members",
           "tableTo": "users",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["userId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2199,10 +2064,7 @@
       "compositePrimaryKeys": {
         "space_members_spaceId_userId_pk": {
           "name": "space_members_spaceId_userId_pk",
-          "columns": [
-            "spaceId",
-            "userId"
-          ]
+          "columns": ["spaceId", "userId"]
         }
       },
       "uniqueConstraints": {},
@@ -2291,12 +2153,8 @@
           "name": "stars_userId_users_id_fk",
           "tableFrom": "stars",
           "tableTo": "users",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["userId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2304,12 +2162,8 @@
           "name": "stars_drawingId_drawings_id_fk",
           "tableFrom": "stars",
           "tableTo": "drawings",
-          "columnsFrom": [
-            "drawingId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["drawingId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2317,10 +2171,7 @@
       "compositePrimaryKeys": {
         "stars_userId_drawingId_pk": {
           "name": "stars_userId_drawingId_pk",
-          "columns": [
-            "userId",
-            "drawingId"
-          ]
+          "columns": ["userId", "drawingId"]
         }
       },
       "uniqueConstraints": {},
@@ -2427,9 +2278,7 @@
         "users_email_unique": {
           "name": "users_email_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "email"
-          ]
+          "columns": ["email"]
         }
       },
       "policies": {},
