@@ -197,6 +197,22 @@ test("CLI creates fixtures, sends a checked batch, verifies live metadata, and r
     elementIds: ["left", "right"],
     changeId: "change",
   })
+  await call(
+    "inspect",
+    "--id",
+    "demo",
+    "--element",
+    "-leading-id",
+    "--element",
+    "--leading-id",
+  )
+  expect(calls.at(-1)?.arguments).toEqual({
+    id: "demo",
+    elementIds: ["-leading-id", "--leading-id"],
+  })
+  await expect(
+    call("inspect", "--id", "demo", "--element", "--change", "change"),
+  ).rejects.toMatchObject({ code: 1 })
   changeStatus = "unchanged"
   missing = 1
   await expect(call(...append)).rejects.toMatchObject({

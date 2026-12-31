@@ -287,11 +287,38 @@ async function verify(api, receipt, scoped = false) {
   }
 }
 
+// The first base64url character of a native id can be a dash. Node would
+// treat that value as another option. Preserve actual flags and the end of
+// options marker. --element=VALUE always works for unusual imported ids.
+function commandArgs(args) {
+  const result = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === "--") return result.concat(args.slice(i))
+    const next = args[i + 1]
+    if (
+      arg === "--element" &&
+      next &&
+      /^-[\w-]+$/.test(next) &&
+      next !== "--" &&
+      (!next.startsWith("--") || !Object.hasOwn(definition, next.slice(2)))
+    ) {
+      result.push(`--element=${next}`)
+      i++
+    } else result.push(arg)
+  }
+  return result
+}
+
 async function run() {
   const {
     values: opts,
     positionals: [command, ...paths],
-  } = parseArgs({ allowPositionals: true, options: definition })
+  } = parseArgs({
+    args: commandArgs(process.argv.slice(2)),
+    allowPositionals: true,
+    options: definition,
+  })
   if (!command || opts.help || command === "help") return console.log(usage)
   const allowed = {
     spaces: [],
