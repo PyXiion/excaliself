@@ -17,7 +17,7 @@ node scripts/boards.mjs <command> [options]
   folders [--space ID]
   import --space ID --key KEY [--folder ID] [--dry-run] [--attach]
          [--gallery-name NAME] [--columns 1..12] FILE...
-  inspect --id ID [--element ID ...]
+  inspect --id ID [--element ID ...] [--change CHANGE_ID]
   read --id ID
   history --id ID
   export --id ID --out FILE.png|FILE.svg|FILE.excalidraw
@@ -28,7 +28,7 @@ node scripts/boards.mjs <command> [options]
   commit --id ID --key KEY --revision REV --summary TEXT [--input EDIT.json] [PICTURE...]
   rollback --id ID --key KEY --revision REV --summary TEXT --change CHANGE_ID
 An edit file may contain add, change, remove, brief, images or gallery.
-Pass --columns with local pictures. Commit and rollback need an edit service.
+Pass --columns with local pictures. Append, commit and rollback need an edit service.
 Use read or inspect for the revision. A service preview is optional.
 An append accepts new content only, without a revision.
 Import, append, commit and rollback verify the resulting revisions and images.
@@ -240,21 +240,36 @@ async function save(file, attachment) {
   })
 }
 
-async function verify(api, receipt) {
+async function verify(api, receipt, scoped = false) {
   const url = `${api.origin}/draw/${encodeURIComponent(receipt.id)}`
   try {
-    const { data } = await api.tool("inspect_drawing", { id: receipt.id })
-    const verified =
+    const { data } = await api.tool("inspect_drawing", {
+      id: receipt.id,
+      ...(scoped && { changeId: receipt.changeId }),
+    })
+    const exact =
       data.revision === receipt.revision &&
       data.images === receipt.images &&
-      data.elements === receipt.elements &&
+      data.elements === receipt.elements
+    const unchanged =
+      scoped &&
+      data.changeId === receipt.changeId &&
+      data.changeStatus === "unchanged"
+    const verified =
+      (exact || unchanged) &&
       data.space === receipt.space &&
       data.missingImages === 0
     if (!verified) process.exitCode = 2
     return {
       ...receipt,
       url,
+      saved: true,
       verified,
+      ...(data.changeStatus && { changeStatus: data.changeStatus }),
+      ...(!verified && {
+        warning:
+          "Saved. Inspect the current objects and images before planning another write. Do not repeat the edit with a new key.",
+      }),
       currentRevision: data.revision,
       missingImages: data.missingImages,
       imageBytes: data.imageBytes,
@@ -264,6 +279,7 @@ async function verify(api, receipt) {
     return {
       ...receipt,
       url,
+      saved: true,
       verified: false,
       error:
         "Saved. Inspect this drawing again to confirm its current revision.",
@@ -290,7 +306,7 @@ async function run() {
       "columns",
       "gallery-name",
     ],
-    inspect: ["id", "element"],
+    inspect: ["id", "element", "change"],
     read: ["id"],
     history: ["id"],
     export: ["id", "out"],
@@ -337,7 +353,11 @@ async function run() {
   }
   const args = {}
   if (allowed[command].includes("id")) args.id = need("id")
-  if (allowed[command].includes("change"))
+  if (
+    command === "rollback" ||
+    command === "status" ||
+    opts.change !== undefined
+  )
     args[command === "status" ? "editId" : "changeId"] = need("change")
   if (allowed[command].includes("summary")) args.summary = need("summary")
   if (allowed[command].includes("revision"))
@@ -378,7 +398,11 @@ async function run() {
   if (opts.out) await save(opts.out, attachment)
   return output(
     ["append", "commit", "rollback"].includes(command)
-      ? await verify(api, data)
+      ? await verify(
+          api,
+          data,
+          command === "append" || opts.revision?.startsWith("selection:"),
+        )
       : data,
   )
 }

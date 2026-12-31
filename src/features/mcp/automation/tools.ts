@@ -21,6 +21,7 @@ import {
   safeError,
 } from "./receipts"
 import { selectionIds, selectionSnapshot } from "./selection"
+import { verifyChange } from "./undo"
 
 export async function resultOf(run: () => Promise<unknown>) {
   try {
@@ -67,6 +68,7 @@ export async function inspectDrawing(
   id: string,
   worker?: string,
   elementIds?: string[],
+  changeId?: string,
 ) {
   const { visible, space, live, elements } = await readCurrent(db, client, id)
   const scope = elementIds && selectionSnapshot(id, elements, elementIds)
@@ -74,6 +76,15 @@ export async function inspectDrawing(
     throw new ToolRefused(
       "Selection not found. Reread the drawing and check the element ids.",
     )
+  const stats = describeScene(elements)
+  const changeStatus =
+    changeId &&
+    (await verifyChange(
+      db,
+      client,
+      { id, space, elements, revision: stats.revision },
+      changeId,
+    ))
   const targets = elementIds && new Set(elementIds)
   const files = referencedFileIds(elements)
   const available = await db
@@ -100,7 +111,8 @@ export async function inspectDrawing(
     id,
     space,
     live,
-    ...describeScene(elements),
+    ...stats,
+    ...(changeStatus && { changeId, changeStatus }),
     ...(scope && {
       selection: summarizeScene(
         elements.filter((el) => scope.covered.has(el.id)),
@@ -129,7 +141,7 @@ export function registerBatchTools(
     {
       title: "Import a batch of drawings",
       description:
-        "Create up to 50 new drawings in one Space, atomically. Give each a name and a .excalidraw scene, an auto-layout brief, a gallery of pictures or a combination. Use the exact Space ID. Missing images fail the entire batch. Try dryRun first, then reuse the same key and payload with dryRun false. Keep MCP calls under 4 MB. Use the batch CLI for up to 32 MB. Inspect each saved drawing with inspect_drawing and export_drawing.",
+        "Create up to 50 new drawings in one Space, atomically. Give each a name and a .excalidraw scene, an auto-layout brief, a gallery of pictures or a combination. Use the exact Space ID. Missing images fail the entire batch. Try dryRun first, then reuse the same key and payload with dryRun false. Keep MCP calls under 4 MB. Use the batch CLI for up to 32 MB. Inspect each saved drawing with inspect_drawing. Export for an optional visual check.",
       inputSchema: batchInput,
       annotations: {
         readOnlyHint: false,
@@ -155,10 +167,15 @@ export function registerBatchTools(
     {
       title: "Check drawing revision and images",
       description:
-        "Get the current element revision, counts of live elements and distinct referenced images, stored image bytes and missing images. Includes live Room edits. Pass elementIds to read only those objects and their dependencies. Edit services can use the returned selectionRevision for a change to exactly those ids, even if other objects change. Check after a write.",
+        "Get the current element revision, counts of live elements and distinct referenced images, stored image bytes and missing images. Includes live Room edits. Pass elementIds to read only those objects and their dependencies. Edit services can use the returned selectionRevision for a change to exactly those ids, even if other objects change. Pass a receipt's changeId to verify a write even after unrelated work.",
       inputSchema: z.strictObject({
         id: identifier,
         cursorId,
+        changeId: identifier
+          .optional()
+          .describe(
+            "Check a write in the current Space. changeStatus is current for the exact revision, unchanged or changed for a retained scope, and unverified when that scope is unavailable.",
+          ),
         elementIds: selectionIds
           .optional()
           .describe(
@@ -167,8 +184,10 @@ export function registerBatchTools(
       }),
       annotations: { readOnlyHint: true },
     },
-    ({ id, cursorId, elementIds }) =>
-      resultOf(() => inspectDrawing(db, client, id, cursorId, elementIds)),
+    ({ id, cursorId, elementIds, changeId }) =>
+      resultOf(() =>
+        inspectDrawing(db, client, id, cursorId, elementIds, changeId),
+      ),
   )
   server.registerTool(
     "drawing_history",

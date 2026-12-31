@@ -831,6 +831,42 @@ test("large inverse uses strict undo and expires on the next independent edit", 
   ).rejects.toThrow("REVISION_CONFLICT")
 })
 
+test("verification follows the retained operation through disjoint writes, conflicts and expiry", async () => {
+  const { id, changeId: initial } = await twoCards("verify-scoped")
+  const left = await invoke(
+    "commit_drawing_edit",
+    await selectionEdit(id, "left", 87),
+  )
+  const check = { id, changeId: left.changeId }
+  expect(await invoke("inspect_drawing", check)).toMatchObject({
+    changeId: left.changeId,
+    changeStatus: "current",
+  })
+  await invoke("append_drawing", block(id, "Unrelated"), second)
+  const after = await invoke("inspect_drawing", check)
+  expect(after.changeStatus).toBe("unchanged")
+  expect(after.revision).not.toBe(left.revision)
+  expect(JSON.stringify(after)).not.toMatch(
+    /undo|credentialId|originals|data:image/,
+  )
+  expect(
+    (await invoke("inspect_drawing", { id, changeId: initial })).changeStatus,
+  ).toBe("unverified")
+  await invoke(
+    "commit_drawing_edit",
+    await selectionEdit(id, "left", 103, second),
+    second,
+  )
+  expect((await invoke("inspect_drawing", check)).changeStatus).toBe("changed")
+  const other = await create("verify-other")
+  await expect(
+    invoke("inspect_drawing", { id: other.id, changeId: left.changeId }),
+  ).rejects.toThrow("Change not found")
+  await expect(
+    invoke("inspect_drawing", check, (await agent("Outside", "other")).token),
+  ).rejects.toThrow("Drawing not found")
+})
+
 test("a live member receives scoped MCP cursors through the real Room encoder and browser decoder", async () => {
   const { id, revision } = await create("presence")
   const seen: AgentActivity[] = []

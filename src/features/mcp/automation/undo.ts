@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto"
-import { and, eq } from "drizzle-orm"
-import { drawingChanges } from "@/db/schema"
+import { and, eq, sql } from "drizzle-orm"
+import type { Db } from "@/db"
+import { drawingChanges, drawings } from "@/db/schema"
 import type { ServiceClient } from "@/features/access-tokens/tokens"
 import type { SceneElement } from "@/features/collab/protocol"
 import type { RoomFile } from "@/features/collab/room-files"
@@ -8,9 +9,10 @@ import { exceedsRoomLimits } from "@/features/collab/room-session"
 import { withEdit } from "@/features/drawing-edits/apply"
 import { referencedFileIds } from "@/features/drawings/scene-write"
 import type { Tx } from "@/features/folders/tree-lock"
+import { visibleLiveTo } from "@/features/spaces/access"
 import { loadImageFiles } from "../export/scene-data"
 import { ToolRefused } from "../tool-error"
-import { conflict } from "./receipts"
+import { type Client, conflict } from "./receipts"
 import { selectionSnapshot } from "./selection"
 
 type Inverse = {
@@ -58,6 +60,47 @@ async function inverse(
 function guard(id: string, elements: readonly SceneElement[], undo: Inverse) {
   const ids = [...undo.originals.map((el) => el.id), ...undo.additions]
   return selectionSnapshot(id, elements, ids)?.revision ?? null
+}
+
+/** The same visibility rule as drawing_history. Only load the small,
+ * guarded inverse. Never send its payload or a credential id to a reader. */
+export async function verifyChange(
+  db: Db,
+  client: Client,
+  snapshot: {
+    id: string
+    space: string
+    elements: readonly SceneElement[]
+    revision: string
+  },
+  changeId: string,
+) {
+  const { id, space, elements, revision } = snapshot
+  const [entry] = await db
+    .select({
+      revision: drawingChanges.revision,
+      undoRevision: drawingChanges.undoRevision,
+      undo: sql<
+        string | null
+      >`case when ${drawingChanges.undoRevision} is not null then ${drawingChanges.undo} end`,
+    })
+    .from(drawingChanges)
+    .innerJoin(drawings, eq(drawings.id, drawingChanges.drawingId))
+    .where(
+      and(
+        eq(drawingChanges.id, changeId),
+        eq(drawingChanges.drawingId, id),
+        eq(drawingChanges.space, space),
+        eq(drawings.space, space),
+        visibleLiveTo(drawings, client),
+      ),
+    )
+  if (!entry) throw new ToolRefused("Change not found.")
+  if (entry.revision === revision) return "current"
+  if (!entry.undoRevision || !entry.undo) return "unverified"
+  return guard(id, elements, JSON.parse(entry.undo)) === entry.undoRevision
+    ? "unchanged"
+    : "changed"
 }
 
 export async function makeUndo(
