@@ -76,6 +76,7 @@ import { restoreDrawingUnit, restoreFolderUnit } from "@/features/trash/restore"
 import { purgeDeadline, TRASH_RETENTION_DAYS } from "@/features/trash/retention"
 import { trashDrawingUnit, trashFolderUnit } from "@/features/trash/trash"
 import packageJson from "../../../package.json"
+import { registerBatchTools } from "./automation/tools"
 import { anchorForTool, anchorReader } from "./comments"
 import { drawingsForSearch, pageOfDrawings } from "./drawings"
 import { exportImage } from "./export/image"
@@ -119,6 +120,8 @@ export type Member = {
   email: string
   /** The connected app's or access token's name, shown on proposed edits. */
   client: string
+  /** A token or grant id, never its secret. */
+  credentialId?: string
   /** The Spaces the client is limited to, or null (see `Actor`). */
   spaceIds: string[] | null
 }
@@ -527,6 +530,8 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
       }
     },
   )
+
+  registerBatchTools(server, db, member, origin)
 
   /** A new drawing's elements, checked against every limit. Writes nothing. */
   const planNewDrawing = async (input: z.infer<typeof newDrawing>) => {

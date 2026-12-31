@@ -1,0 +1,129 @@
+import type { McpServer } from "@modelcontextprotocol/server"
+import { and, eq, sql } from "drizzle-orm"
+import { z } from "zod"
+import type { Db } from "@/db"
+import { drawingFiles, drawings } from "@/db/schema"
+import { rooms } from "@/features/collab/room-registry"
+import { roomElements } from "@/features/collab/room-session"
+import { parseStoredScene } from "@/features/collab/scene-store"
+import { referencedFileIds } from "@/features/drawings/scene-write"
+import { visibleLiveTo } from "@/features/spaces/access"
+import { ToolRefused } from "../tool-error"
+import { batchInput, importBatch } from "./import-batch"
+import {
+  type Client,
+  describeScene,
+  history,
+  identifier,
+  safeError,
+} from "./receipts"
+
+export async function resultOf(run: () => Promise<unknown>) {
+  try {
+    return {
+      content: [{ type: "text" as const, text: JSON.stringify(await run()) }],
+    }
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: "text" as const, text: safeError(error) }],
+    }
+  }
+}
+
+export async function inspectDrawing(db: Db, client: Client, id: string) {
+  const visible = and(eq(drawings.id, id), visibleLiveTo(drawings, client))
+  const [row] = await db
+    .select({ data: drawings.data, space: drawings.space })
+    .from(drawings)
+    .where(visible)
+  if (!row) throw new ToolRefused("Drawing not found.")
+  const live = await roomElements(rooms, id)
+  const scene = parseStoredScene(row.data)
+  if (!live && !scene.readable) throw new ToolRefused("Drawing is unreadable.")
+  const elements = live ?? scene.elements
+  const files = referencedFileIds(elements)
+  const available = await db
+    .select({
+      id: drawingFiles.fileId,
+      bytes: sql`octet_length(${drawingFiles.bytes})`.mapWith(Number),
+    })
+    .from(drawings)
+    .leftJoin(drawingFiles, eq(drawings.id, drawingFiles.drawingId))
+    .where(and(visible, eq(drawings.space, row.space)))
+  if (!available.length) throw new ToolRefused("Drawing not found.")
+  let imageBytes = 0
+  for (const file of available)
+    if (file.id && files.delete(file.id)) imageBytes += file.bytes
+  return {
+    id,
+    space: row.space,
+    live: live !== null,
+    ...describeScene(elements),
+    imageBytes,
+    missingImages:
+      files.size +
+      elements.filter((e) => !e.isDeleted && e.type === "image" && !e.fileId)
+        .length,
+    missingFileIds: [...files].slice(0, 20),
+  }
+}
+
+export function registerBatchTools(
+  server: McpServer,
+  db: Db,
+  client: Client,
+  origin: string,
+) {
+  server.registerTool(
+    "import_batch",
+    {
+      title: "Import a batch of drawings",
+      description:
+        "Create up to 50 new drawings in one Space, atomically. Give each a name and a .excalidraw scene, a gallery of pictures, or both. Use the exact Space ID. Missing images fail the entire batch. Try dryRun first, then reuse the same key and payload with dryRun false. Keep MCP calls under 4 MB. Use the batch CLI for up to 32 MB. Inspect each saved drawing with inspect_drawing and export_drawing.",
+      inputSchema: batchInput,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    (input) =>
+      resultOf(async () => {
+        const result = await importBatch(db, client, input)
+        if (!result.saved) return result
+        return {
+          ...result,
+          drawings: result.drawings.map((r) => ({
+            ...r,
+            url: `${origin}/draw/${r.id}`,
+          })),
+        }
+      }),
+  )
+  server.registerTool(
+    "inspect_drawing",
+    {
+      title: "Check drawing revision and images",
+      description:
+        "Get the current element revision, counts of live elements and distinct referenced images, stored image bytes and missing images. Includes live Room edits. Check after a write, then export_drawing to inspect the result visually.",
+      inputSchema: z.strictObject({ id: identifier }),
+      annotations: { readOnlyHint: true },
+    },
+    ({ id }) => resultOf(() => inspectDrawing(db, client, id)),
+  )
+  server.registerTool(
+    "drawing_history",
+    {
+      title: "Read the automation log",
+      description:
+        "Recent batch imports, service edits and rollbacks for this drawing in its current Space, newest first. Human canvas edits are not logged here.",
+      inputSchema: z.strictObject({
+        id: identifier,
+        limit: z.number().int().min(1).max(100).default(20),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    ({ id, limit }) => resultOf(() => history(db, client, id, limit)),
+  )
+}

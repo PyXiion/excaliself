@@ -4,6 +4,7 @@
 
 import { db } from "@/db"
 import { bodyToBytes, bytesToDataUrl } from "@/features/drawings/file-bytes"
+import { readCappedBody } from "@/lib/capped-body"
 import { socketIpOf } from "@/lib/client-ip"
 import { fromOwnOrigin } from "@/lib/same-origin"
 import { MAX_IMAGE_BYTES, MAX_UPLOAD_BODY_BYTES } from "./image-cap"
@@ -26,35 +27,6 @@ const parseJson = (text: string): unknown => {
   } catch {
     return null
   }
-}
-
-// Caps the bytes read; `content-length` is optional, so a chunked body could
-// otherwise stream unbounded into memory. A body cut off mid-way reads as an
-// empty one, which is a 400.
-async function readCappedBody(
-  request: Request,
-  maxBytes: number,
-): Promise<Buffer | "too-large"> {
-  const stream = request.body
-  if (!stream) return Buffer.alloc(0)
-
-  const reader = stream.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > maxBytes) return "too-large"
-      chunks.push(value)
-    }
-  } catch {
-    return Buffer.alloc(0)
-  } finally {
-    await reader.cancel().catch(() => {})
-  }
-  return Buffer.concat(chunks)
 }
 
 /** Raw bytes under an image Content-Type, or the older `{ dataUrl }` JSON. */

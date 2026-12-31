@@ -405,6 +405,52 @@ export const drawings = pgTable(
   }),
 )
 
+// A durable idempotency receipt. Both fields are hashes, never a bearer
+// token or the request payload. A purge keeps just this small tombstone so
+// an old retry cannot silently recreate drawings the team deleted.
+export const automationRequests = pgTable("automation_requests", {
+  id: text("id").primaryKey(),
+  digest: text("digest").notNull(),
+  count: integer("count").notNull(),
+})
+
+// One entry per affected drawing. Replays and history both require current
+// access to that drawing in the original space. Purges remove the details.
+export const drawingChanges = pgTable(
+  "drawing_changes",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("requestId")
+      .notNull()
+      .references(() => automationRequests.id),
+    position: integer("position").notNull(),
+    drawingId: text("drawingId")
+      .notNull()
+      .references(() => drawings.id, { onDelete: "cascade" }),
+    space: text("space").notNull(),
+    userId: text("userId").notNull(),
+    credentialId: text("credentialId"),
+    client: text("client").notNull(),
+    kind: text("kind", { enum: ["import", "edit", "rollback"] }).notNull(),
+    summary: text("summary").notNull(),
+    beforeRevision: text("beforeRevision"),
+    revision: text("revision").notNull(),
+    elements: integer("elements").notNull(),
+    images: integer("images").notNull(),
+    rollbackOf: text("rollbackOf"),
+    // Only the most recent edit keeps its inverse. JSON text preserves the
+    // same values (including escaped nulls) as drawings.data.
+    undo: text("undo"),
+    createdAt: timestamp("createdAt")
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => ({
+    byDrawing: index("changes_by_drawing").on(t.drawingId, t.createdAt.desc()),
+    byRequest: uniqueIndex("changes_by_request").on(t.requestId, t.position),
+  }),
+)
+
 // Per-member stars; a row means "starred by this member".
 export const stars = pgTable(
   "stars",

@@ -83,5 +83,5 @@ export async function memberForToken(db: Db, token: string) {
       .set({ lastUsedAt })
       .where(eq(accessTokens.id, row.tokenId)),
   )
-  return row.member
+  return { ...row.member, credentialId: row.tokenId }
 }

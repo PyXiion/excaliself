@@ -23,6 +23,7 @@ import { Route as AppDrawingsRouteImport } from './routes/_app/drawings'
 import { Route as AppSettingsRouteRouteImport } from './routes/_app/settings/route'
 import { Route as AppTrashRouteImport } from './routes/_app/trash'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
+import { Route as ApiImportBatchRouteImport } from './routes/api/import-batch'
 import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth/authorize'
 import { Route as PreviewLoginRouteImport } from './routes/preview/login'
@@ -116,6 +117,11 @@ const AppTrashRoute = AppTrashRouteImport.update({
 const ApiHealthRoute = ApiHealthRouteImport.update({
   id: '/api/health',
   path: '/api/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiImportBatchRoute = ApiImportBatchRouteImport.update({
+  id: '/api/import-batch',
+  path: '/api/import-batch',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMcpRoute = ApiMcpRouteImport.update({
@@ -257,6 +263,7 @@ export interface FileRoutesByFullPath {
   '/drawings': typeof AppDrawingsRoute
   '/trash': typeof AppTrashRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/import-batch': typeof ApiImportBatchRoute
   '/api/mcp': typeof ApiMcpRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/preview/login': typeof PreviewLoginRoute
@@ -294,6 +301,7 @@ export interface FileRoutesByTo {
   '/drawings': typeof AppDrawingsRoute
   '/trash': typeof AppTrashRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/import-batch': typeof ApiImportBatchRoute
   '/api/mcp': typeof ApiMcpRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/preview/login': typeof PreviewLoginRoute
@@ -335,6 +343,7 @@ export interface FileRoutesById {
   '/_app/drawings': typeof AppDrawingsRoute
   '/_app/trash': typeof AppTrashRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/import-batch': typeof ApiImportBatchRoute
   '/api/mcp': typeof ApiMcpRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/preview/login': typeof PreviewLoginRoute
@@ -376,6 +385,7 @@ export interface FileRouteTypes {
     | '/drawings'
     | '/trash'
     | '/api/health'
+    | '/api/import-batch'
     | '/api/mcp'
     | '/oauth/authorize'
     | '/preview/login'
@@ -413,6 +423,7 @@ export interface FileRouteTypes {
     | '/drawings'
     | '/trash'
     | '/api/health'
+    | '/api/import-batch'
     | '/api/mcp'
     | '/oauth/authorize'
     | '/preview/login'
@@ -453,6 +464,7 @@ export interface FileRouteTypes {
     | '/_app/drawings'
     | '/_app/trash'
     | '/api/health'
+    | '/api/import-batch'
     | '/api/mcp'
     | '/oauth/authorize'
     | '/preview/login'
@@ -490,6 +502,7 @@ export interface RootRouteChildren {
   SetupRoute: typeof SetupRoute
   DotwellKnownOauthAuthorizationServerRoute: typeof DotwellKnownOauthAuthorizationServerRoute
   ApiHealthRoute: typeof ApiHealthRoute
+  ApiImportBatchRoute: typeof ApiImportBatchRoute
   ApiMcpRoute: typeof ApiMcpRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   PreviewLoginRoute: typeof PreviewLoginRoute
@@ -602,6 +615,13 @@ declare module '@tanstack/react-router' {
       path: '/api/health'
       fullPath: '/api/health'
       preLoaderRoute: typeof ApiHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/import-batch': {
+      id: '/api/import-batch'
+      path: '/api/import-batch'
+      fullPath: '/api/import-batch'
+      preLoaderRoute: typeof ApiImportBatchRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mcp': {
@@ -848,6 +868,7 @@ const rootRouteChildren: RootRouteChildren = {
   DotwellKnownOauthAuthorizationServerRoute:
     DotwellKnownOauthAuthorizationServerRoute,
   ApiHealthRoute: ApiHealthRoute,
+  ApiImportBatchRoute: ApiImportBatchRoute,
   ApiMcpRoute: ApiMcpRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
   PreviewLoginRoute: PreviewLoginRoute,

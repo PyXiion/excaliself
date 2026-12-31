@@ -189,6 +189,17 @@ const refusals: Record<
   string,
   (space: string) => object[] | Promise<object[]>
 > = {
+  inspect_drawing: (space) => [{ id: `${space}-doc` }],
+  drawing_history: (space) => [{ id: `${space}-doc` }],
+  import_batch: (space) => [
+    { space, idempotencyKey: "denied", drawings: [{ name: "New", scene }] },
+    {
+      space,
+      folderId: `${space}-folder`,
+      idempotencyKey: "denied",
+      drawings: [{ name: "New", scene }],
+    },
+  ],
   read_drawing: (space) => [{ id: `${space}-doc` }],
   export_drawing: (space) => [{ id: `${space}-doc` }],
   export_scene: (space) => [{ id: `${space}-doc` }],
