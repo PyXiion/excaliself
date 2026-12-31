@@ -509,6 +509,20 @@ the original receipt, which may differ from the current drawing.
 Service clients cannot propose or approve member edits, move or trash
 drawings, change access, manage comments or write to the Team library.
 
+### Agent cursors on shared drawings
+
+Open a shared drawing as a Space member. A successful `read_drawing` of a
+nonempty board briefly highlights a sample of its objects. The path illustrates
+the read and cannot tell you which objects a model considered. Edits highlight
+the actual changes once the member's tab reports Apply or the service commits.
+Previews, inspection, declined operations and idempotent retries are silent.
+
+The overlay follows zoom and pan. It displays up to six concurrent credentials
+with a color accent and an action. Reduced motion uses a stationary badge.
+The Room sends a temporary drawing-specific alias and up to six points only to
+Space members. Guests get no cues. The cursors never enter scene data, exports,
+undo history or the participant roster.
+
 ## Access for personal clients
 
 A personal token or a connected app acts as you: it sees what you see, unless you
