@@ -147,7 +147,6 @@ export function AssistantsSection({
           origin={origin}
           canAutomate={servicesEnabled && user?.role === "admin"}
           onClose={() => setCreatingToken(false)}
-          initialClient="other"
         />
       )}
     </section>

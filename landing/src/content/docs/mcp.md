@@ -69,40 +69,56 @@ For clients that use Streamable HTTP, the URL is
 `https://<your instance>/api/mcp`. A client that supports OAuth with
 dynamic client registration signs in by itself.
 
-Otherwise, create an access token: under **AI assistants**, click
-**New token** in **Access tokens**. Choose permissions and spaces, then
-copy the token. You see it only once. Pick Claude Code, Claude Desktop,
-Cursor, Codex or **Other clients** for setup instructions. Reopen them
-from **⋯ → Connection instructions** with `YOUR_TOKEN` as a placeholder.
-Then send the header `Authorization: Bearer <token>`. For Claude Code:
+To use a token, go to **AI assistants → Access tokens → New token**.
+Choose permissions and spaces, then save the token. It appears only once.
+Reopen the instructions from **⋯ → Connection instructions**.
+
+**Send to your agent** copies a setup message with the server URL and a
+read-only check. Provide the token separately as a secret named
+`EXCALISELF_TOKEN`. Keep it out of chat. For manual setup, use the commands
+below with your own instance URL. Other Streamable HTTP clients can send
+the header `Authorization: Bearer <token>`.
+
+### Hermes
+
+Run the [Hermes MCP wizard](https://hermesagent.com/docs/user-guide/features/mcp):
+
+```bash
+hermes mcp add excaliself --url https://draw.example.com/api/mcp
+```
+
+Answer yes to authentication, enter the raw token at the prompt and select
+tools. Check with `hermes mcp test excaliself`. In a running Hermes session
+use `/reload mcp`.
+
+### Codex
+
+Set `EXCALISELF_TOKEN` to the raw token in the environment that launches
+[Codex](https://developers.openai.com/codex/mcp/). Run:
+
+```bash
+codex mcp add excaliself --url https://draw.example.com/api/mcp --bearer-token-env-var EXCALISELF_TOKEN
+```
+
+Restart Codex and check `/mcp`. The configuration stores the variable name.
+
+### Claude with a token
+
+For a publicly reachable HTTPS server, open **Connectors → Add custom
+connector** in [Claude](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp).
+Enter the URL, then choose **API key → Authorization: Bearer**. Paste the
+raw token. Claude adds the prefix. For a managed workspace, ask the owner
+to configure the connector.
+
+For [Claude Code](https://code.claude.com/docs/en/mcp), set
+`EXCALISELF_TOKEN` in Bash or zsh. Run this from the project directory:
 
 ```bash
 claude mcp add --transport http excaliself https://draw.example.com/api/mcp \
-  --header "Authorization: Bearer exs_..."
+  --header "Authorization: Bearer $EXCALISELF_TOKEN"
 ```
 
-Claude Desktop can also connect through
-[`mcp-remote`](https://www.npmjs.com/package/mcp-remote), which needs Node.
-Open **Settings**, then **Developer**, then **Edit Config**, add this to
-`claude_desktop_config.json`, and restart Claude Desktop:
-
-```json
-{
-  "mcpServers": {
-    "excaliself": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "mcp-remote",
-        "https://draw.example.com/api/mcp",
-        "--header",
-        "Authorization:${AUTH_HEADER}"
-      ],
-      "env": { "AUTH_HEADER": "Bearer exs_..." }
-    }
-  }
-}
-```
+The CLI saves the resolved token locally. Check the connection with `/mcp`.
 
 ## Try it in preview mode
 

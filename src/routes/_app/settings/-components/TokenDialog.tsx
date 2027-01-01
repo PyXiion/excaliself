@@ -28,7 +28,7 @@ import { TEAM_SPACE } from "@/features/spaces/space-ids"
 import { m } from "@/paraglide/messages"
 import { getLocale } from "@/paraglide/runtime"
 import { ChoiceField, ServiceDuration, useEditableSpaces } from "./SpaceChoice"
-import { type SetupClient, TokenSetupGuide } from "./TokenSetupGuide"
+import { TokenSetupGuide } from "./TokenSetupGuide"
 
 type Permission = AccessToken["serviceRole"]
 export type TokenAction =
@@ -73,13 +73,11 @@ export function TokenDialog({
   origin,
   canAutomate,
   onClose,
-  initialClient,
 }: {
   action?: TokenAction
   origin: string
   canAutomate: boolean
   onClose: () => void
-  initialClient?: SetupClient
 }) {
   const old = action.token
   const fixed = action.kind === "regenerate"
@@ -149,7 +147,6 @@ export function TokenDialog({
         {showGuide ? (
           <TokenSetupGuide
             origin={origin}
-            initialClient={initialClient}
             token={create.data?.token}
             onClose={close}
             summary={[

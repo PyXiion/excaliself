@@ -108,9 +108,27 @@ assistants**. Ограничьте его пространствами при в
 администратору доступны **Read and import** и **Automatic edits**.
 Для этих вариантов выберите одно общее пространство и срок 1, 7 или 30 дней.
 
-После создания выберите Claude Code, Claude Desktop, Cursor, Codex или
-**Other clients**. Сохраните секрет сразу. Меню **⋯ → Connection instructions**
-покажет инструкции повторно с заполнителем `YOUR_TOKEN`.
+Сохраните токен сразу. Он показывается только один раз. Через
+**⋯ → Connection instructions** можно снова открыть инструкции.
+
+- **Send to your agent**. Нажмите **Copy message** и отправьте сообщение
+  агенту. В нём есть адрес сервера и просьба проверить доступ без изменения
+  рисунков. Сам токен задайте отдельно как секрет `EXCALISELF_TOKEN`
+  в настройках клиента. Не отправляйте его в чат.
+- **[Hermes](https://hermesagent.com/docs/user-guide/features/mcp)**.
+  Выполните команду из окна в терминале, подтвердите необходимость
+  авторизации и вставьте токен без префикса `Bearer`. Выберите инструменты.
+  Для проверки выполните `hermes mcp test excaliself`. В открытой сессии
+  Hermes выполните `/reload mcp`.
+- **[Codex](https://developers.openai.com/codex/mcp/)**. Задайте переменную
+  окружения `EXCALISELF_TOKEN` для процесса Codex. Выполните команду из
+  окна, перезапустите Codex и проверьте подключение через `/mcp`.
+- **[Claude](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp)**.
+  Для публичного HTTPS-адреса откройте **Connectors → Add custom connector**,
+  введите URL и выберите **API key → Authorization: Bearer**. Вставьте токен
+  без префикса. Для **[Claude Code](https://code.claude.com/docs/en/mcp)**
+  задайте `EXCALISELF_TOKEN` в Bash или zsh, выполните команду в каталоге
+  проекта и проверьте `/mcp`. CLI сохраняет значение токена локально.
 
 Для смены прав выберите **⋯ → Change permissions**, задайте новые права
 и подтвердите **Regenerate token**. Старый токен сразу перестанет работать.

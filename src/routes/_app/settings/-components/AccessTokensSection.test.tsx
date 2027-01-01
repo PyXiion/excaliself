@@ -22,7 +22,11 @@ vi.mock("@/features/access-tokens/server", () => ({
   revokeToken: vi.fn(),
 }))
 
-function setup(admin = true, enabled = true) {
+function setup(
+  admin = true,
+  enabled = true,
+  origin = "https://draw.example.org",
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity } },
   })
@@ -47,10 +51,7 @@ function setup(admin = true, enabled = true) {
   )
   render(
     <QueryClientProvider client={client}>
-      <AccessTokensSection
-        servicesEnabled={enabled}
-        origin="https://draw.example.org"
-      />
+      <AccessTokensSection servicesEnabled={enabled} origin={origin} />
     </QueryClientProvider>,
   )
   vi.mocked(createServiceToken).mockResolvedValue({
@@ -67,6 +68,7 @@ function setup(admin = true, enabled = true) {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  vi.unstubAllGlobals()
 })
 
 async function choose(name: string) {
@@ -93,37 +95,38 @@ test("change permissions replaces Grokbot only after confirmation and shows all 
     },
   })
   expect(createToken).not.toHaveBeenCalled()
-  expect(dialog.getByText(/claude mcp add/).textContent).toContain(
-    'https://draw.example.org/api/mcp --header "Authorization: Bearer exsa_example"',
-  )
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } })
+  fireEvent.click(dialog.getByRole("button", { name: "Copy message" }))
+  expect(writeText).toHaveBeenCalledOnce()
+  const message = writeText.mock.calls[0][0]
+  expect(message).toContain("https://draw.example.org/api/mcp")
+  expect(message).toContain("EXCALISELF_TOKEN")
+  expect(message).toContain("list_spaces")
+  expect(message).toContain("commit_drawing_edit")
+  expect(message).not.toContain("exsa_example")
   const select = (name: string) =>
     fireEvent.click(dialog.getByRole("radio", { name }))
-  select("Claude Desktop")
-  const desktop = JSON.parse(dialog.getByText(/mcpServers/).textContent ?? "")
-    .mcpServers.excaliself
-  expect(desktop.args).toContain("mcp-remote")
-  expect(desktop.env.AUTH_HEADER).toBe("Bearer exsa_example")
-  select("Cursor")
-  expect(
-    JSON.parse(dialog.getByText(/mcpServers/).textContent ?? "").mcpServers
-      .excaliself,
-  ).toEqual({
-    url: "https://draw.example.org/api/mcp",
-    headers: { Authorization: "Bearer exsa_example" },
-  })
-  select("Codex")
-  expect(dialog.getByText(/bearer_token_env_var/).textContent).not.toContain(
-    "exsa_example",
+  select("Hermes")
+  dialog.getByText(
+    "hermes mcp add excaliself --url https://draw.example.org/api/mcp",
   )
-  select("Other clients")
-  dialog.getByText("Bearer exsa_example")
+  select("Codex")
+  dialog.getByText(
+    "codex mcp add excaliself --url https://draw.example.org/api/mcp --bearer-token-env-var EXCALISELF_TOKEN",
+  )
+  select("Claude")
+  dialog.getByText("https://draw.example.org/api/mcp")
+  dialog.getByText(
+    'claude mcp add --transport http excaliself https://draw.example.org/api/mcp --header "Authorization: Bearer $EXCALISELF_TOKEN"',
+  )
   fireEvent.click(dialog.getByRole("button", { name: "Done" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
 })
-test("instructions opened from the list show a placeholder only", async () => {
+test("reopened instructions omit the saved token prefix", async () => {
   setup()
   const dialog = await choose("Connection instructions")
-  dialog.getByText(/claude mcp add.*YOUR_TOKEN/)
+  dialog.getByText(/Connect Excaliself via Streamable HTTP/)
   expect(dialog.queryByText(/exs_demo/)).toBeNull()
   expect(createToken).not.toHaveBeenCalled()
 })
@@ -191,4 +194,12 @@ test("read and import requires an explicit space and uses the selected lifetime"
   expect(createServiceToken).toHaveBeenCalledWith({
     data: { name: "Importer", space: "team", role: "import", days: 30 },
   })
+})
+
+test("local Claude setup offers Claude Code without suggesting a cloud connector", async () => {
+  setup(true, true, "http://localhost:3000")
+  const dialog = await choose("Connection instructions")
+  fireEvent.click(dialog.getByRole("radio", { name: "Claude" }))
+  dialog.getByText(/claude mcp add.*localhost:3000/)
+  expect(dialog.queryByText(/Add custom connector/)).toBeNull()
 })

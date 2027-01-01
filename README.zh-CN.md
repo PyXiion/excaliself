@@ -122,37 +122,12 @@ Excaliself 在 `/api/mcp` 提供 [MCP（模型上下文协议）](https://modelc
 
 **Claude.ai**（网页版、桌面版和移动版）通过 OAuth 授权连接，无需手动配置访问令牌。在 Claude 中打开 **Settings → Connectors**（设置 → 连接器），点击 **Add custom connector**（添加自定义连接器），填入 `https://<你的实例地址>/api/mcp`，然后登录 Excaliself 并点击 **Allow**（允许）。你的 Excaliself 实例必须能通过公网 HTTPS 访问。
 
-其他客户端可使用访问令牌：
+也可以在 **Settings → AI assistants → Access tokens → New token** 中选择权限并创建令牌。令牌只显示一次，请立即保存。通过 **⋯ → Connection instructions** 可以再次查看连接说明。
 
-1. 在 Excaliself 中打开 **Settings → MCP**（设置 → MCP），点击 **New token**（新建令牌）。令牌只会显示一次，请及时复制并保存。
-2. 在 AI 客户端中添加 MCP 服务，填入你的 Excaliself 实例地址和令牌。
-
-**Claude Code**（令牌对话框会提供已填好地址和令牌的命令）：
-
-```bash
-claude mcp add --transport http excaliself https://draw.example.com/api/mcp \
-  --header "Authorization: Bearer exs_..."
-```
-
-**Claude Desktop** 本身无法直接向远程服务器发送令牌，因此需要通过 [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) 连接；使用它需要先安装 Node.js。打开 **Settings → Developer → Edit Config**（设置 → 开发者 → 编辑配置），在 `claude_desktop_config.json` 中加入以下内容，然后重启 Claude Desktop：
-
-```json
-{
-  "mcpServers": {
-    "excaliself": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "mcp-remote",
-        "https://draw.example.com/api/mcp",
-        "--header",
-        "Authorization:${AUTH_HEADER}"
-      ],
-      "env": { "AUTH_HEADER": "Bearer exs_..." }
-    }
-  }
-}
-```
+- **Send to your agent**：复制设置消息并发送给智能体。消息不含令牌。请在聊天之外设置密钥 `EXCALISELF_TOKEN`。
+- **Hermes**：运行界面提供的 `hermes mcp add` 命令，确认需要身份验证，按提示输入令牌并选择工具。在已有会话中执行 `/reload mcp`。
+- **Codex**：在启动 Codex 的环境中设置 `EXCALISELF_TOKEN`，运行界面提供的 `codex mcp add` 命令，重启后用 `/mcp` 检查连接。
+- **Claude**：在 **Connectors → Add custom connector** 中输入公网 HTTPS 地址，选择 **API key → Authorization: Bearer** 并粘贴不带前缀的令牌。使用 **Claude Code** 时，在 Bash 或 zsh 中设置 `EXCALISELF_TOKEN`，在项目目录中执行界面提供的命令。CLI 会在本地保存令牌。
 
 **其他支持 Streamable HTTP 的客户端**，连接地址为 `https://<你的实例地址>/api/mcp`。如果客户端支持 OAuth 动态客户端注册，即可通过 OAuth 登录；否则需在请求中添加 `Authorization: Bearer <token>` 请求头。
 
