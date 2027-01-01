@@ -57,7 +57,7 @@ function McpPage() {
     <div className="flex flex-col gap-8">
       <AssistantsSection origin={origin} servicesEnabled={servicesEnabled} />
       <Separator />
-      <AccessTokensSection servicesEnabled={servicesEnabled} />
+      <AccessTokensSection origin={origin} servicesEnabled={servicesEnabled} />
     </div>
   )
 }

@@ -1,54 +1,49 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Bot, Check, Copy, Plus } from "lucide-react"
-import { useRef, useState } from "react"
+import { Ellipsis, Plus } from "lucide-react"
+import { useState } from "react"
 import { toast } from "sonner"
-import {
-  ClientSpacesChoice,
-  clientSpacesLabel,
-} from "@/components/client-spaces"
-import { useSharedSpaces } from "@/components/space-label"
 import { Button } from "@/components/ui/button"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Field, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  type AccessToken,
-  accessTokensQueryOptions,
-} from "@/features/access-tokens/queries"
-import {
-  createServiceToken,
-  createToken,
-  revokeToken,
-} from "@/features/access-tokens/server"
+import { accessTokensQueryOptions } from "@/features/access-tokens/queries"
+import { revokeToken } from "@/features/access-tokens/server"
 import { currentUserQueryOptions } from "@/features/account/queries"
-import { TEAM_SPACE } from "@/features/spaces/space-ids"
-import { useCopy } from "@/hooks/use-copy"
-import { useDelayedVisible } from "@/hooks/use-delayed-visible"
 import { formatAgo } from "@/lib/relative-time"
 import { m } from "@/paraglide/messages"
-import { getLocale } from "@/paraglide/runtime"
-import { ChoiceField, ServiceDuration, useEditableSpaces } from "./SpaceChoice"
+import {
+  permissionLabel,
+  type TokenAction,
+  TokenDialog,
+  useTokenScope,
+} from "./TokenDialog"
 
-// Access tokens: for MCP clients that can't sign in with OAuth. A token is
-// shown once, in the dialog that makes it.
 export function AccessTokensSection({
+  origin,
   servicesEnabled = false,
 }: {
+  origin: string
   servicesEnabled?: boolean
 }) {
   const { data: user } = useQuery(currentUserQueryOptions())
+  const canAutomate = servicesEnabled && user?.role === "admin"
   const { data: tokens, isPending } = useQuery(accessTokensQueryOptions())
-  const showSkeleton = useDelayedVisible(isPending)
-  const [creating, setCreating] = useState(false)
-
+  const [action, setAction] = useState<TokenAction | null>(null)
+  const scope = useTokenScope()
+  const queryClient = useQueryClient()
+  const revoke = useMutation({
+    mutationFn: revokeToken,
+    onError: () => toast.error(m.settings_tokens_revoke_failed()),
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: accessTokensQueryOptions().queryKey,
+      }),
+  })
   return (
     <section>
       <div className="mb-4 flex items-center justify-between gap-3">
@@ -63,423 +58,108 @@ export function AccessTokensSection({
         <Button
           variant="outline"
           size="sm"
-          onClick={() => setCreating(true)}
-          className="h-7 shrink-0 gap-1 px-2.5 text-xs"
+          className="shrink-0"
+          onClick={() => setAction({ kind: "new" })}
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="size-3.5" />
           {m.settings_tokens_new()}
         </Button>
       </div>
-
-      {isPending ? (
-        showSkeleton ? (
-          <TokensSkeleton />
-        ) : null
-      ) : (
-        tokens && <TokenList tokens={tokens} />
-      )}
-      <NewTokenDialog open={creating} onOpenChange={setCreating} />
-      {servicesEnabled && user?.role === "admin" && <ServiceIssuer />}
-    </section>
-  )
-}
-
-function TokenList({ tokens }: { tokens: AccessToken[] }) {
-  const sharedSpaces = useSharedSpaces()
-  const queryClient = useQueryClient()
-  const tokensKey = accessTokensQueryOptions().queryKey
-  const { mutate: revoke } = useMutation({
-    mutationFn: revokeToken,
-    onMutate: async ({ data }) => {
-      await queryClient.cancelQueries({ queryKey: tokensKey })
-      queryClient.setQueryData<AccessToken[]>(tokensKey, (list) =>
-        list?.filter((token) => token.id !== data.id),
-      )
-    },
-    onError: () => toast.error(m.settings_tokens_revoke_failed()),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: tokensKey }),
-  })
-
-  if (tokens.length === 0) {
-    return (
-      <p className="py-6 text-center text-sm text-faint-foreground">
-        {m.settings_tokens_empty()}
-      </p>
-    )
-  }
-  return (
-    <ul className="flex flex-col divide-y divide-border/60 rounded-xl border border-border/60 animate-in fade-in-0 duration-200 motion-reduce:animate-none">
-      {tokens.map((token) => (
-        <li
-          key={token.id}
-          className="flex items-center gap-3 px-4 py-3 text-sm"
-        >
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="truncate font-medium text-foreground">
-                {token.name}
-              </span>
-              <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                {token.start}…
-              </span>
-            </div>
-            {/* Server and client can straddle a minute boundary */}
-            <p
-              suppressHydrationWarning
-              className="break-words text-xs text-muted-foreground"
-            >
-              {token.serviceRole && token.expiresAt && (
-                <>
-                  {token.serviceRole === "edit"
-                    ? m.settings_service_edit()
-                    : m.settings_service_import()}{" "}
-                  ·{" "}
-                  {m.settings_service_until({
-                    date: new Date(token.expiresAt).toLocaleString(
-                      getLocale(),
-                      { dateStyle: "medium", timeStyle: "short" },
-                    ),
-                  })}{" "}
-                  ·{" "}
-                </>
-              )}
-              {token.serviceRole &&
-              token.spaceIds?.[0] === TEAM_SPACE &&
-              !sharedSpaces.some((s) => s.id === TEAM_SPACE)
-                ? m.spaces_team()
-                : clientSpacesLabel(token.spaceIds, sharedSpaces)}{" "}
-              · {m.settings_tokens_created({ ago: formatAgo(token.createdAt) })}{" "}
-              ·{" "}
-              {token.lastUsedAt
-                ? m.settings_last_used({ ago: formatAgo(token.lastUsedAt) })
-                : m.settings_never_used()}
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="shrink-0 text-muted-foreground hover:text-destructive"
-            onClick={() => revoke({ data: { id: token.id } })}
-          >
-            {m.settings_revoke()}
-          </Button>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-// Two steps in one dialog: name the token, then copy it. Closing drops it
-// from memory for good.
-export function NewTokenDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  const queryClient = useQueryClient()
-  const sharedSpaces = useSharedSpaces()
-  const [name, setName] = useState("")
-  const [spaceIds, setSpaceIds] = useState<string[] | null>(null)
-  const nameRef = useRef<HTMLInputElement>(null)
-  const create = useMutation({
-    mutationFn: createToken,
-    onSettled: () =>
-      queryClient.invalidateQueries({
-        queryKey: accessTokensQueryOptions().queryKey,
-      }),
-  })
-  const token = create.data?.token
-
-  const ready =
-    name.trim() !== "" && spaceIds?.length !== 0 && !create.isPending
-
-  const close = () => onOpenChange(false)
-  const submit = () => {
-    if (ready) create.mutate({ data: { name: name.trim(), spaceIds } })
-  }
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      // After the exit animation, so the token stays put while it fades.
-      onOpenChangeComplete={(isOpen) => {
-        if (isOpen) return
-        setName("")
-        setSpaceIds(null)
-        create.reset()
-      }}
-    >
-      <DialogContent focusRef={nameRef} className="sm:max-w-lg">
-        {token ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>{m.settings_tokens_copy_title()}</DialogTitle>
-              <DialogDescription>
-                {m.settings_tokens_copy_description()}
-              </DialogDescription>
-            </DialogHeader>
-            <CopyBox label={m.settings_tokens_token_label()} value={token} />
-            <CopyBox
-              label={m.settings_tokens_claude_code_label()}
-              value={`claude mcp add --transport http excaliself ${window.location.origin}/api/mcp --header "Authorization: Bearer ${token}"`}
-            />
-            <DialogFooter>
-              <Button size="sm" onClick={close}>
-                {m.settings_done()}
-              </Button>
-            </DialogFooter>
-          </>
-        ) : (
-          <form
-            className="grid gap-4"
-            onSubmit={(event) => {
-              event.preventDefault()
-              submit()
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>{m.settings_tokens_new_title()}</DialogTitle>
-              <DialogDescription>
-                {m.settings_tokens_new_description()}
-              </DialogDescription>
-            </DialogHeader>
-            <Field>
-              <FieldLabel htmlFor="token-name">
-                {m.settings_tokens_name_label()}
-              </FieldLabel>
-              <Input
-                id="token-name"
-                ref={nameRef}
-                value={name}
-                maxLength={100}
-                placeholder={m.settings_tokens_name_placeholder()}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Field>
-            <ClientSpacesChoice
-              sharedSpaces={sharedSpaces}
-              value={spaceIds}
-              onChange={setSpaceIds}
-            />
-            {create.error && (
-              <p className="text-sm text-destructive">
-                {m.settings_tokens_create_failed()}
-              </p>
-            )}
-            <DialogFooter>
-              <Button type="button" variant="outline" size="sm" onClick={close}>
-                {m.settings_cancel()}
-              </Button>
-              <Button type="submit" size="sm" disabled={!ready}>
-                {create.isPending
-                  ? m.settings_tokens_creating()
-                  : m.settings_tokens_create()}
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-export function CopyBox({ label, value }: { label: string; value: string }) {
-  const { copied, copy } = useCopy()
-
-  return (
-    <div className="grid gap-1.5">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <div className="flex items-start gap-2 rounded-md bg-well px-3 py-2 shadow-well">
-        <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">
-          {value}
-        </code>
-        <button
-          type="button"
-          onClick={() => copy(value)}
-          className="touch-target flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          {copied ? (
-            <>
-              <Check className="h-3.5 w-3.5 text-iris animate-in zoom-in-50 fade-in-0 duration-150 ease-out motion-reduce:animate-none" />
-              {m.settings_copied()}
-            </>
-          ) : (
-            <>
-              <Copy className="h-3.5 w-3.5" />
-              {m.settings_copy()}
-            </>
-          )}
-        </button>
-      </div>
-    </div>
-  )
-}
-
-// Mirrors the loaded layout: one token row.
-function TokensSkeleton() {
-  return (
-    <div className="rounded-xl border border-border/60 px-4 py-3.5">
-      <div className="flex flex-col gap-2">
-        <Skeleton className="h-4 w-40 motion-reduce:animate-none" />
-        <Skeleton className="h-3 w-56 motion-reduce:animate-none" />
-      </div>
-    </div>
-  )
-}
-
-function ServiceIssuer() {
-  const queryClient = useQueryClient()
-  const spaces = useEditableSpaces()
-  const [open, setOpen] = useState(false)
-  const [name, setName] = useState("")
-  const [space, setSpace] = useState<string | null>(null)
-  const [role, setRole] = useState<"import" | "edit">("import")
-  const [days, setDays] = useState<1 | 7 | 30>(7)
-  const nameRef = useRef<HTMLInputElement>(null)
-  const create = useMutation({
-    mutationFn: createServiceToken,
-    gcTime: 0,
-    onSettled: () =>
-      queryClient.invalidateQueries({
-        queryKey: accessTokensQueryOptions().queryKey,
-      }),
-  })
-  const ready =
-    Boolean(name.trim()) &&
-    spaces.some((s) => s.value === space) &&
-    !create.isPending
-  return (
-    <>
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 px-4 py-3">
-        <div className="min-w-40 flex-1">
-          <h3 className="flex items-center gap-1.5 text-sm font-medium">
-            <Bot className="size-4" />
-            {m.settings_service_title()}
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {m.settings_service_hint()}
+      {isPending && <Skeleton className="h-16 rounded-xl" />}
+      {tokens &&
+        (tokens.length === 0 ? (
+          <p className="py-6 text-center text-sm text-faint-foreground">
+            {m.settings_tokens_empty()}
           </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-          {m.settings_service_new()}
-        </Button>
-      </div>
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          if (!create.isPending) setOpen(next)
-        }}
-        onOpenChangeComplete={(visible) => {
-          if (visible) return
-          setName("")
-          setSpace(null)
-          setRole("import")
-          setDays(7)
-          create.reset()
-        }}
-      >
-        <DialogContent focusRef={nameRef} className="sm:max-w-lg">
-          {create.data ? (
-            <>
-              <DialogHeader>
-                <DialogTitle>{m.settings_tokens_copy_title()}</DialogTitle>
-                <DialogDescription>
-                  {m.settings_tokens_copy_description()}
-                </DialogDescription>
-              </DialogHeader>
-              <CopyBox
-                label={m.settings_tokens_token_label()}
-                value={create.data.token}
-              />
-              <DialogFooter>
-                <Button size="sm" onClick={() => setOpen(false)}>
-                  {m.settings_done()}
-                </Button>
-              </DialogFooter>
-            </>
-          ) : (
-            <form
-              className="grid gap-4"
-              onSubmit={(event) => {
-                event.preventDefault()
-                if (ready && space)
-                  create.mutate({
-                    data: { name: name.trim(), space, role, days },
-                  })
-              }}
-            >
-              <DialogHeader>
-                <DialogTitle>{m.settings_service_new()}</DialogTitle>
-                <DialogDescription>
-                  {m.settings_service_hint()}
-                </DialogDescription>
-              </DialogHeader>
-              <Field>
-                <FieldLabel htmlFor="service-name">
-                  {m.settings_tokens_name_label()}
-                </FieldLabel>
-                <Input
-                  id="service-name"
-                  ref={nameRef}
-                  value={name}
-                  maxLength={100}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </Field>
-              <ChoiceField
-                label={m.settings_space_label()}
-                items={spaces}
-                value={space}
-                onChange={setSpace}
-              />
-              <div className="grid gap-4 sm:grid-cols-[1.5fr_1fr]">
-                <ChoiceField<"import" | "edit">
-                  label={m.settings_service_role()}
-                  value={role}
-                  onChange={setRole}
-                  items={[
-                    { value: "import", label: m.settings_service_import() },
-                    { value: "edit", label: m.settings_service_edit() },
-                  ]}
-                />
-                <ServiceDuration value={days} onChange={setDays} />
-              </div>
-              <p
-                role="status"
-                className="rounded-md bg-iris-muted px-3 py-2 text-xs leading-relaxed text-iris-strong"
-              >
-                {role === "edit"
-                  ? m.settings_service_warning()
-                  : m.settings_service_read()}
-              </p>
-              {create.error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {m.settings_tokens_create_failed()}
-                </p>
-              )}
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={create.isPending}
-                  onClick={() => setOpen(false)}
+        ) : (
+          <ul className="flex flex-col divide-y divide-border/60 rounded-xl border border-border/60">
+            {tokens.map((token) => {
+              const paused = !!token.serviceRole && !canAutomate
+              return (
+                <li
+                  key={token.id}
+                  className="flex items-center gap-2 px-4 py-3 text-sm"
                 >
-                  {m.settings_cancel()}
-                </Button>
-                <Button type="submit" size="sm" disabled={!ready}>
-                  {create.isPending
-                    ? m.settings_tokens_creating()
-                    : m.settings_tokens_create()}
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
-    </>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate font-medium">{token.name}</span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {token.start}…
+                      </span>
+                      <span className="rounded-md bg-iris-muted px-2 py-0.5 text-xs font-medium text-iris-strong">
+                        {permissionLabel(token.serviceRole)}
+                      </span>
+                    </div>
+                    <p
+                      suppressHydrationWarning
+                      className="mt-1 break-words text-xs text-muted-foreground"
+                    >
+                      {paused && `${m.settings_app_automation_paused()} · `}
+                      {scope(token)} ·{" "}
+                      {token.lastUsedAt
+                        ? m.settings_last_used({
+                            ago: formatAgo(token.lastUsedAt),
+                          })
+                        : m.settings_never_used()}
+                    </p>
+                  </div>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={m.drawings_actions_for({
+                            name: token.name,
+                          })}
+                        />
+                      }
+                    >
+                      <Ellipsis className="size-4" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        onClick={() => setAction({ kind: "guide", token })}
+                      >
+                        {m.settings_tokens_guide()}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={paused}
+                        onClick={() => setAction({ kind: "change", token })}
+                      >
+                        {m.settings_tokens_change()}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={paused}
+                        onClick={() => setAction({ kind: "regenerate", token })}
+                      >
+                        {m.settings_tokens_regenerate()}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        disabled={revoke.isPending}
+                        onClick={() =>
+                          revoke.mutate({ data: { id: token.id } })
+                        }
+                      >
+                        {m.settings_revoke()}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </li>
+              )
+            })}
+          </ul>
+        ))}
+      {action && (
+        <TokenDialog
+          action={action}
+          origin={origin}
+          canAutomate={canAutomate}
+          onClose={() => setAction(null)}
+        />
+      )}
+    </section>
   )
 }

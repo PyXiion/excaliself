@@ -26,7 +26,6 @@ import { useDelayedVisible } from "@/hooks/use-delayed-visible"
 import { formatAgo } from "@/lib/relative-time"
 import { cn } from "@/lib/utils"
 import { m } from "@/paraglide/messages"
-import { CopyBox, NewTokenDialog } from "./AccessTokensSection"
 import { AppAutomation } from "./AppAutomation"
 import {
   type Assistant,
@@ -36,6 +35,8 @@ import {
   claudeConnectorLink,
   cloudCanReach,
 } from "./assistants"
+import { TokenDialog } from "./TokenDialog"
+import { CopyBox } from "./TokenSetupGuide"
 
 type AssistantInfo = {
   name: () => string
@@ -141,7 +142,14 @@ export function AssistantsSection({
           />
         </DialogContent>
       </Dialog>
-      <NewTokenDialog open={creatingToken} onOpenChange={setCreatingToken} />
+      {creatingToken && (
+        <TokenDialog
+          origin={origin}
+          canAutomate={servicesEnabled && user?.role === "admin"}
+          onClose={() => setCreatingToken(false)}
+          initialClient="other"
+        />
+      )}
     </section>
   )
 }

@@ -27,6 +27,7 @@ export const createToken = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator(
     z.object({
+      replaceId: z.string().min(1).optional(),
       name: z.string().trim().min(1).max(100),
       spaceIds: clientSpacesSchema,
     }),
@@ -37,12 +38,12 @@ export const createToken = createServerFn({ method: "POST" })
     return createAccessToken(db, userId, data)
   })
 
-// Separate from the personal token form. Neither a checkbox in a client nor
-// a field on an ordinary token request can upgrade an existing credential.
+// Keep the admin boundary separate even though the form is shared.
 export const createServiceToken = createServerFn({ method: "POST" })
   .middleware([adminMiddleware])
   .validator(
     z.strictObject({
+      replaceId: z.string().min(1).optional(),
       name: z.string().trim().min(1).max(100),
       space: z.string().min(1).max(200),
       role: z.enum(["import", "edit"]),

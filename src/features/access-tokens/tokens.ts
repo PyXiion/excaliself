@@ -35,9 +35,19 @@ export const hashToken = (token: string) =>
 export async function createAccessToken(
   db: Db,
   userId: string,
-  { name, spaceIds }: { name: string; spaceIds: string[] | null },
+  {
+    name,
+    spaceIds,
+    replaceId,
+  }: { name: string; spaceIds: string[] | null; replaceId?: string },
 ) {
-  return issue(db, userId, name, spaceIds, null, null)
+  if (!replaceId) return issue(db, userId, name, spaceIds, null, null)
+  // A stale dialog must not issue a second replacement. Roll back the
+  // revocation if insertion fails, and never give a live secret new rights.
+  return db.transaction(async (tx) => {
+    await revokeAccessToken(tx, userId, replaceId)
+    return issue(tx, userId, name, spaceIds, null, null)
+  })
 }
 
 async function issue(
@@ -62,7 +72,7 @@ async function issue(
     spaceIds,
     createdAt: new Date(),
   })
-  return { id, token }
+  return { id, token, expiresAt }
 }
 
 export function listAccessTokens(db: Db, userId: string) {
@@ -83,7 +93,11 @@ export function listAccessTokens(db: Db, userId: string) {
 }
 
 /** Revokes one of `userId`'s own tokens; anyone else's id is "not found". */
-export async function revokeAccessToken(db: Db, userId: string, id: string) {
+export async function revokeAccessToken(
+  db: Pick<Db, "delete">,
+  userId: string,
+  id: string,
+) {
   const revoked = await db
     .delete(accessTokens)
     .where(and(eq(accessTokens.id, id), eq(accessTokens.userId, userId)))
@@ -148,7 +162,13 @@ export async function memberForToken(
 export async function issueServiceToken(
   db: Db,
   userId: string,
-  input: { name: string; space: string; role: ServiceRole; days: 1 | 7 | 30 },
+  input: {
+    name: string
+    space: string
+    role: ServiceRole
+    days: 1 | 7 | 30
+    replaceId?: string
+  },
   enabled: boolean,
 ) {
   if (!enabled || input.space === PRIVATE_SPACE)
@@ -161,6 +181,7 @@ export async function issueServiceToken(
       .for("share")
     if (!admin) throw new Error("Service access unavailable")
     await requireSpaceEditor(tx, userId, input.space)
+    if (input.replaceId) await revokeAccessToken(tx, userId, input.replaceId)
     return issue(
       tx,
       userId,

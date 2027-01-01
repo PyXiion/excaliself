@@ -181,3 +181,40 @@ test("rechecks grant after authentication, including time, admin role and revoca
   expect(await memberForToken(db, token, true)).toBeNull()
   await expect(check("studio")).rejects.toThrow("Service access ended")
 })
+
+test("changing permissions replaces only the caller's token, once, after validation", async () => {
+  const old = await createAccessToken(db, "admin", {
+    name: "Agent",
+    spaceIds: null,
+  })
+  const input = { ...config, role: "edit", replaceId: old.id } as const
+  await expect(issueServiceToken(db, "admin", input, false)).rejects.toThrow()
+  await expect(
+    issueServiceToken(db, "admin", { ...input, space: "private" }, true),
+  ).rejects.toThrow()
+  const personal = { name: "Agent", spaceIds: ["studio"], replaceId: old.id }
+  await expect(createAccessToken(db, "member", personal)).rejects.toThrow(
+    "Token not found",
+  )
+  expect(await memberForToken(db, old.token, true)).toMatchObject({
+    serviceRole: null,
+  })
+  const next = await issueServiceToken(db, "admin", input, true)
+  expect(await memberForToken(db, old.token, true)).toBeNull()
+  expect(await memberForToken(db, next.token, true)).toMatchObject({
+    serviceRole: "edit",
+    spaceIds: ["studio"],
+  })
+  await expect(issueServiceToken(db, "admin", input, true)).rejects.toThrow(
+    "Token not found",
+  )
+  const restored = await createAccessToken(db, "admin", {
+    ...personal,
+    replaceId: next.id,
+  })
+  expect(await memberForToken(db, next.token, true)).toBeNull()
+  expect(await memberForToken(db, restored.token)).toMatchObject({
+    serviceRole: null,
+    spaceIds: ["studio"],
+  })
+})

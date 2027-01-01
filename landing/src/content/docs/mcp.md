@@ -70,7 +70,10 @@ For clients that use Streamable HTTP, the URL is
 dynamic client registration signs in by itself.
 
 Otherwise, create an access token: under **AI assistants**, click
-**New token** in **Access tokens**. Copy the token: you see it only once.
+**New token** in **Access tokens**. Choose permissions and spaces, then
+copy the token. You see it only once. Pick Claude Code, Claude Desktop,
+Cursor, Codex or **Other clients** for setup instructions. Reopen them
+from **⋯ → Connection instructions** with `YOUR_TOKEN` as a placeholder.
 Then send the header `Authorization: Bearer <token>`. For Claude Code:
 
 ```bash
@@ -458,8 +461,11 @@ choice on the page with **Allow**, and in **New token**.
   only view, the client can still read and comment.
 
 Under **AI assistants**, each connection and token shows the spaces it can
-use. To change them, connect again or make a new token, then disconnect or
-revoke the old one. The old one keeps its access until you do.
+use. For OAuth, reconnect and disconnect the old connection. For a token,
+choose **⋯ → Change permissions** and confirm with **Regenerate token**.
+This immediately revokes the old token. Update your client with the new
+token and refresh its tools. Use **⋯ → Regenerate token** directly to
+replace the secret with the same permissions and spaces.
 
 ## Batch tools and service access in the PyXiion fork
 
@@ -491,8 +497,9 @@ the other members of that Space.
 
 Service access is disabled by default and in preview mode. An administrator
 can set `MCP_SERVICE_TOKENS=true`, recreate the app container and issue a
-separate expiring credential under **Settings → AI assistants → New service
-token**. A service can read and export drawings and import new ones in
+separate expiring credential under **Settings → AI assistants → New token**.
+Choose **Read and import** or **Automatic edits**, one shared Space and
+1, 7 or 30 days. The default **Edit with approval** creates a personal token. A service can read and export drawings and import new ones in
 one shared Space. Only the edit role can change existing drawings.
 Service clients cannot propose or approve member edits, move or trash
 drawings, change access, manage comments or write to the Team library.

@@ -39,8 +39,10 @@ Keep `.env` with the database backup. Never commit or share it.
   member's **Apply**. Use `gallery` to propose many pictures in a single change.
 - **Service mode is off by default.** Only enable `MCP_SERVICE_TOKENS=true`
   for trusted automation and restart the app. Admins can issue individual
-  tokens for 1, 7 or 30 days in one shared space. Choose read/import or
-  explicitly grant immediate edits and rollback. Use a separate credential
+  tokens for 1, 7 or 30 days in one shared space. In **Settings → AI assistants
+  → New token**, choose **Read and import** or **Automatic edits**. To replace
+  an existing token, use **⋯ → Change permissions** and update the client
+  with the new secret. Use a separate credential
   per agent for independent revocation.
 - **Already connected over OAuth?** With service mode enabled, an admin can
   select **Settings → AI assistants → Automatic edits** beside one of their
